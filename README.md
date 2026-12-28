@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # AETHER
 Artificial-life sandbox. This is a planning scaffold, not a runnable simulator yet.
 ## Setup (Windows PowerShell)
