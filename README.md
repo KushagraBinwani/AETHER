@@ -1,6 +1,6 @@
 # AETHER
 
-AETHER is an Earth-inspired, configurable artificial-life sandbox. The v0.1.1 Geography viewer lets you explore seeded worlds and inspect the elevation and slope of individual cells.
+AETHER is an Earth-inspired, configurable artificial-life sandbox. In v0.1.3 Hydrology, explore seeded terrain with oceans, rivers, lakes, watersheds, and soil moisture, and inspect how individual cells drain.
 
 ## Launch on Windows PowerShell
 
@@ -17,9 +17,10 @@ Use `--seed 12345` alongside `--config` to reopen a world with that seed and the
 
 | Control | Action |
 | --- | --- |
-| `1`–`4` or map view buttons | Switch between Terrain, Elevation, Slope, and Water |
+| `1`–`4` or map view buttons | Terrain, Elevation, Slope, and Water |
+| `5`–`8` or map view buttons | Flow accumulation, Watersheds, Soil moisture, and Lake depth |
 | `R` or **Regenerate world** | Generate a new seed using the current settings |
-| Left-click the map | Inspect cell coordinates, elevation, slope, and land or water |
+| Left-click the map | Inspect coordinates, surface type, original and conditioned elevation, slope, moisture, runoff, watershed, downstream cell, and lake depth where applicable |
 | Mouse wheel | Zoom around the pointer |
 | Right or middle mouse drag | Pan the map |
 | `Home` | Reset the map view |
@@ -30,9 +31,22 @@ Use `--seed 12345` alongside `--config` to reopen a world with that seed and the
 
 Edit the `[world]` table in [`configs/default.toml`](configs/default.toml) and relaunch. Width and height are in cells and must each be at least 2. The seed is a non-negative integer. Octaves set the maximum number of noise layers, persistence (0 to 1) sets each layer's amplitude relative to the previous one, and lacunarity (greater than 1) sets the frequency multiplier. Set `island = false` to disable edge falloff.
 
-The generator uses fractal Brownian motion. It fills a coarse lattice with seeded random values, interpolates smoothly between them, and adds finer layers with progressively adjusted amplitudes. The grid resolution limits the finest layer. Island shaping lowers the outer portion of the map before normalization, favoring water near the edges. Each world's elevation is scaled to the 0–1 range. Cells at or below sea level are water, and all other cells are land.
+The generator uses fractal Brownian motion. It fills a coarse lattice with seeded random values, interpolates smoothly between them, and adds finer layers with progressively adjusted amplitudes. The grid resolution limits the finest layer. Island shaping lowers the outer portion of the map before normalization, favoring water near the edges. Each world's original elevation is scaled to the 0–1 range. Cells at or below sea level qualify as ocean only when they connect to the edge through other cells at or below sea level. Inland lakes follow terrain depressions and may sit above sea level.
 
-Slope is the magnitude of the elevation gradient, in normalized elevation units per cell. The slope view maps zero to the darkest color and the current world's steepest cell to the lightest color. Water is an elevation-based coverage approximation.
+Slope is the magnitude of the original elevation gradient, in normalized elevation units per cell. The slope view maps zero to the darkest color and the current world's steepest cell to the lightest color.
+
+## Hydrology settings
+
+The optional `[hydrology]` table in [`configs/default.toml`](configs/default.toml) controls channel density, lake visibility, and soil moisture. Relaunch after editing it.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `river_threshold` | `220` | Minimum accumulated runoff, in contributing cells, to draw a river. Lower values show smaller tributaries. |
+| `lake_min_depth` | `0.002` | Minimum peak depth of a lake basin, in normalized elevation units. Retained lakes include their shallower shores. |
+| `moisture_distance` | `14.0` | Distance in cells over which the freshwater contribution to soil moisture falls to about 37%. |
+| `moisture_slope_scale` | `0.025` | Slope at which ground retains half of its estimated moisture. |
+
+Flow uses a logarithmic scale so small tributaries remain visible beside large rivers. Watershed colors denote shared outlets. Lake depth is relative to each lake's spill elevation and is shown in normalized elevation units. Soil moisture is a unitless 0–1 estimate. See [Hydrology design](docs/HYDROLOGY.md) for drainage rules, boundary assumptions, and limitations.
 
 ## Tests
 

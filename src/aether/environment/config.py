@@ -1,9 +1,27 @@
 """Configuration for procedural geography."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import isfinite
 from pathlib import Path
 import tomllib
+
+
+@dataclass(frozen=True, slots=True)
+class HydrologyConfig:
+    river_threshold: int = 220
+    lake_min_depth: float = 0.002
+    moisture_distance: float = 14.0
+    moisture_slope_scale: float = 0.025
+
+    def __post_init__(self) -> None:
+        if type(self.river_threshold) is not int or self.river_threshold < 1:
+            raise ValueError("river_threshold must be a positive integer")
+        for name in ("lake_min_depth", "moisture_distance", "moisture_slope_scale"):
+            value = getattr(self, name)
+            if type(value) not in (int, float) or not isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive")
+        if self.lake_min_depth > 1:
+            raise ValueError("lake_min_depth must be at most 1")
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +34,7 @@ class WorldConfig:
     persistence: float = 0.5
     lacunarity: float = 2.0
     island: bool = True
+    hydrology: HydrologyConfig = field(default_factory=HydrologyConfig, kw_only=True)
 
     def __post_init__(self) -> None:
         for name, minimum in (("width", 2), ("height", 2), ("seed", 0), ("octaves", 1)):
@@ -43,4 +62,4 @@ class WorldConfig:
             values = tomllib.load(file)
         if not isinstance(values.get("world"), dict):
             raise ValueError("Configuration requires a [world] table")
-        return cls(**values["world"])
+        return cls(**values["world"], hydrology=HydrologyConfig(**values.get("hydrology", {})))

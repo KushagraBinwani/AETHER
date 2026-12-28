@@ -8,8 +8,8 @@ from aether.environment.config import WorldConfig
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Explore AETHER's procedural geography.")
-    parser.add_argument("--config", type=Path, help="TOML file with a [world] table")
+    parser = argparse.ArgumentParser(description="Explore AETHER's procedural geography and hydrology.")
+    parser.add_argument("--config", type=Path, help="TOML file with [world] and optional [hydrology] settings")
     parser.add_argument("--seed", type=int, help="Override the initial world seed")
     args = parser.parse_args()
 

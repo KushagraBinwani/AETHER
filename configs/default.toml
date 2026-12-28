@@ -7,3 +7,9 @@ octaves = 6
 persistence = 0.5
 lacunarity = 2.0
 island = true
+
+[hydrology]
+river_threshold = 220
+lake_min_depth = 0.002
+moisture_distance = 14.0
+moisture_slope_scale = 0.025
