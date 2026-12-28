@@ -36,3 +36,18 @@ class ClimateConfig:
             raise ValueError("polar_temperature must not exceed equatorial_temperature")
         if self.runoff_mode not in ("uniform", "climate"):
             raise ValueError("runoff_mode must be 'uniform' or 'climate'")
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceConfig:
+    carrying_capacity: float = 100.0
+    initial_stock: float = 0.35
+    regeneration_rate: float = 0.45
+    diffusion_rate: float = 0.14
+    moisture_response: float = 0.75
+
+    def __post_init__(self) -> None:
+        in_range("carrying_capacity", self.carrying_capacity, 0, 1_000_000)
+        in_range("initial_stock", self.initial_stock, 0, 1)
+        for name in ("regeneration_rate", "diffusion_rate", "moisture_response"):
+            in_range(name, getattr(self, name), 0, 100)

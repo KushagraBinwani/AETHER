@@ -27,3 +27,10 @@ baseline_precipitation = 2.7
 orographic_strength = 1.3
 evaporation_rate = 3.4
 runoff_mode = "uniform"
+
+[resources]
+carrying_capacity = 100.0
+initial_stock = 0.35
+regeneration_rate = 0.45
+diffusion_rate = 0.14
+moisture_response = 0.75

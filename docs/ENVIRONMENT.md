@@ -16,3 +16,9 @@ World generation follows a one-way dependency chain. Geography produces elevatio
 | Maritime influence | 0–1 | Exponential decay with ocean distance measured as a fraction of the map dimensions. |
 
 Uniform runoff counts one unit per non-ocean cell. With `runoff_mode = "climate"`, local runoff is `max(rainfall − 0.55 × potential evaporation, 0) / 2`. Runoff is then in equivalents of 2 mm/day of effective precipitation per cell. The same topological pass accumulates either field with no flow through ocean cells. This approximation supplies long-term runoff, without lake-volume or atmospheric transport simulation.
+
+## Soil and resources
+
+Soil fertility and retention are static 0–1 indices. Gentle terrain retains more water and soil. Fertility also uses the annual climate balance and freshwater proximity. Carrying capacity is in abstract nutrient units per ground cell and scales with fertility. Ocean, lake, and river cells carry no soil nutrients.
+
+The fixed-step environment owns dynamic 0–1 moisture and productivity fields and a nutrient stock in abstract units. Moisture relaxes toward a target set by water supply, evaporation, freshwater and retention. Productivity combines fertility with temperature, light and local moisture. Regeneration approaches cell capacity, and conservative diffusion exchanges stock between adjacent ground cells. The `[resources]` rates are per simulated day. No organisms consume these stocks.
