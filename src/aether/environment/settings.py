@@ -51,3 +51,31 @@ class ResourceConfig:
         in_range("initial_stock", self.initial_stock, 0, 1)
         for name in ("regeneration_rate", "diffusion_rate", "moisture_response"):
             in_range(name, getattr(self, name), 0, 100)
+
+
+@dataclass(frozen=True, slots=True)
+class BiomeConfig:
+    ice_temperature: float = -13.0
+    tundra_temperature: float = 2.0
+    boreal_temperature: float = 12.0
+    tropical_temperature: float = 23.0
+    alpine_temperature: float = 10.0
+    alpine_height: float = 0.36
+    wetland_moisture: float = 0.66
+    wetland_slope: float = 0.011
+    desert_aridity: float = 0.36
+    semi_arid_limit: float = 0.68
+    grassland_aridity: float = 1.0
+
+    def __post_init__(self) -> None:
+        for name in ("ice_temperature", "tundra_temperature", "boreal_temperature",
+                     "tropical_temperature", "alpine_temperature"):
+            in_range(name, getattr(self, name), -120, 100)
+        for name in ("alpine_height", "wetland_moisture", "wetland_slope"):
+            in_range(name, getattr(self, name), 0, 1)
+        for name in ("desert_aridity", "semi_arid_limit", "grassland_aridity"):
+            in_range(name, getattr(self, name), 0, 100)
+        if not self.ice_temperature < self.tundra_temperature < self.boreal_temperature < self.tropical_temperature:
+            raise ValueError("biome temperature thresholds must increase from ice to tropical")
+        if not self.desert_aridity < self.semi_arid_limit < self.grassland_aridity:
+            raise ValueError("biome aridity thresholds must increase from desert to grassland")

@@ -2,6 +2,10 @@
 
 from dataclasses import dataclass
 
+import numpy as np
+from numpy.typing import NDArray
+
+from .biomes import classify_biomes
 from .climate import Climate, climate_runoff, estimate_climate
 from .config import WorldConfig
 from .hydrology import Hydrology, calculate_hydrology, classify_ocean
@@ -15,6 +19,7 @@ class World:
     hydrology: Hydrology
     climate: Climate
     soil: Soil
+    biomes: NDArray[np.uint8]
 
 
 def generate_world(config: WorldConfig) -> World:
@@ -26,4 +31,5 @@ def generate_world(config: WorldConfig) -> World:
     hydrology = calculate_hydrology(terrain, config.sea_level, config.hydrology,
                                     cell_area=cell_area, ocean=ocean, runoff=runoff)
     soil = derive_soil(terrain, hydrology, climate, config.resources)
-    return World(terrain, hydrology, climate, soil)
+    biomes = classify_biomes(terrain, hydrology, climate, soil, config.sea_level, config.biomes)
+    return World(terrain, hydrology, climate, soil, biomes)

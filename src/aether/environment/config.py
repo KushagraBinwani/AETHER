@@ -5,7 +5,7 @@ from math import isfinite
 from pathlib import Path
 import tomllib
 
-from .settings import ClimateConfig, ResourceConfig
+from .settings import BiomeConfig, ClimateConfig, ResourceConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +42,7 @@ class WorldConfig:
     hydrology: HydrologyConfig = field(default_factory=HydrologyConfig, kw_only=True)
     climate: ClimateConfig = field(default_factory=ClimateConfig, kw_only=True)
     resources: ResourceConfig = field(default_factory=ResourceConfig, kw_only=True)
+    biomes: BiomeConfig = field(default_factory=BiomeConfig, kw_only=True)
 
     def __post_init__(self) -> None:
         for name, minimum in (("width", 2), ("height", 2), ("seed", 0), ("octaves", 1)):
@@ -71,4 +72,5 @@ class WorldConfig:
             raise ValueError("Configuration requires a [world] table")
         return cls(**values["world"], hydrology=HydrologyConfig(**values.get("hydrology", {})),
                    climate=ClimateConfig(**values.get("climate", {})),
-                   resources=ResourceConfig(**values.get("resources", {})))
+                   resources=ResourceConfig(**values.get("resources", {})),
+                   biomes=BiomeConfig(**values.get("biomes", {})))
