@@ -79,3 +79,35 @@ class BiomeConfig:
             raise ValueError("biome temperature thresholds must increase from ice to tropical")
         if not self.desert_aridity < self.semi_arid_limit < self.grassland_aridity:
             raise ValueError("biome aridity thresholds must increase from desert to grassland")
+
+
+@dataclass(frozen=True, slots=True)
+class ClockConfig:
+    tick_hours: float = 1.0
+    day_hours: float = 24.0
+    year_days: int = 96
+    initial_day: int = 12
+    initial_hour: float = 12.0
+    initial_speed: float = 1.0
+    day_night: bool = True
+    seasons: bool = True
+    daily_temperature: float = 5.0
+    seasonal_temperature: float = 13.0
+    seasonal_sunlight: float = 0.4
+    seasonal_rainfall: float = 0.32
+
+    def __post_init__(self) -> None:
+        in_range("day_hours", self.day_hours, 4, 96)
+        in_range("tick_hours", self.tick_hours, 0.1, self.day_hours / 2)
+        in_range("initial_hour", self.initial_hour, 0, self.day_hours)
+        in_range("initial_speed", self.initial_speed, 0.25, 8)
+        for name, minimum in (("initial_day", 0), ("year_days", 4)):
+            value = getattr(self, name)
+            if type(value) is not int or not minimum <= value <= 100_000:
+                raise ValueError(f"{name} must be an integer from {minimum} to 100000")
+        for name in ("day_night", "seasons"):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} must be true or false")
+        for name, maximum in (("daily_temperature", 30), ("seasonal_temperature", 60),
+                              ("seasonal_sunlight", 1), ("seasonal_rainfall", 1)):
+            in_range(name, getattr(self, name), 0, maximum)

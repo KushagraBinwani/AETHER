@@ -47,3 +47,17 @@ wetland_slope = 0.011
 desert_aridity = 0.36
 semi_arid_limit = 0.68
 grassland_aridity = 1.0
+
+[clock]
+tick_hours = 1.0
+day_hours = 24.0
+year_days = 96
+initial_day = 12
+initial_hour = 12.0
+initial_speed = 1.0
+day_night = true
+seasons = true
+daily_temperature = 5.0
+seasonal_temperature = 13.0
+seasonal_sunlight = 0.4
+seasonal_rainfall = 0.32

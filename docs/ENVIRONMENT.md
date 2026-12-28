@@ -26,3 +26,9 @@ The fixed-step environment owns dynamic 0–1 moisture and productivity fields a
 ## Habitat classification
 
 Ocean and freshwater masks take priority. Cold and alpine thresholds come next, followed by wetland criteria for wet, gentle ground. The remaining terrain uses a rainfall-to-evaporation ratio adjusted by fertility to distinguish desert, semi-arid, and grassland. Annual temperatures separate boreal, temperate, and tropical forest-like potential. These classes use climate normals and remain stable during each simulated year. They represent habitat potential rather than simulated vegetation.
+
+## Simulation time
+
+The clock advances by `tick_hours` of a `day_hours`-hour day at every step. At 1× speed, the real-time scheduler requests two steps per second. Pause and single-step work independently of speed. The scheduler caps catch-up work after a stall while each simulated tick retains the same duration.
+
+Daily daylight is shared across map longitudes. Annual temperature, sunlight, and rainfall vary sinusoidally, with opposite seasonal phases in the two hemispheres. Ocean influence damps daily and seasonal temperature swings. Every tick updates potential evaporation and humidity, then updates resource moisture and regeneration. It reuses terrain, ocean connectivity, drainage, long-term runoff, and habitat classes. Rainfall and soil moisture are local estimates, without dynamic lake levels or travel times through the drainage network.
