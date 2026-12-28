@@ -3,3 +3,7 @@ width = 512
 height = 512
 seed = 42
 sea_level = 0.40
+octaves = 6
+persistence = 0.5
+lacunarity = 2.0
+island = true
