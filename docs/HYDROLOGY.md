@@ -16,7 +16,7 @@
 - Uniform runoff represents contributing area in cells. Channel widths are visual estimates. Lake depths use normalized elevation and do not describe real-world depths in meters.
 - Lakes are assumed filled to their spill elevations. Water balance, storage, seasonal flow, and infiltration are outside this model.
 - D8 sends all flow to one neighbor. Grid alignment can remain visible, particularly on flats. The flow overlay shows the synthetic path across a filled lake, which is useful for tracing its outlet.
-- The map boundary is open. Cutting a different extent would change edge outlets and could split a lake or watershed. By default the channel threshold is multiplied by `width × height / 512²`, keeping the same target area fraction as the sample count changes. Terrain sampling can still shift rivers and divides. Disable scaling when dimensions represent a changed extent at fixed cell size.
+- The map boundary is open. Cutting a different extent would change edge outlets and could split a lake or watershed. By default the channel threshold is multiplied by `width × height / 512²`, keeping the same target area fraction as the sample count changes. Coarse grids use a minimum of two runoff units to avoid labeling every cell as a channel. Terrain sampling can still shift rivers and divides. Disable scaling when dimensions represent a changed extent at fixed cell size.
 
 ## Verification
 

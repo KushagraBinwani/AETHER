@@ -186,6 +186,9 @@ def calculate_hydrology(terrain: Terrain, sea_level: float, config: HydrologyCon
     wet = lake_id > 0
     lake_depth = np.where(wet, depth, 0.0)
     threshold = config.river_threshold / cell_area if config.scale_river_threshold else config.river_threshold
+    if config.scale_river_threshold and cell_area > 1:
+        # A sub-cell reference area would otherwise classify almost the entire coarse map as channels.
+        threshold = max(2.0, threshold)
     river = ~ocean & ~wet & (accumulation >= threshold)
 
     freshwater = wet | river

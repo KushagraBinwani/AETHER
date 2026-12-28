@@ -2,26 +2,31 @@
 
 from dataclasses import replace
 from random import randrange
+from time import perf_counter
 
 import numpy as np
 import pygame
 
+from aether.environment.biomes import BIOME_NAMES
 from aether.environment.config import WorldConfig
+from aether.environment.simulation import Environment
 from aether.environment.world import generate_world
 
-from .palette import (ELEVATION_COLORS, FLOW_COLORS, LAKE_COLOR, LAKE_COLORS, MOISTURE_COLORS,
-                      OCEAN_COLOR, RIVER_COLOR, SLOPE_COLORS, TERRAIN_RIVER_COLOR, ViewMode, map_pixels)
+from .palette import (BIOME_COLORS, DYNAMIC_MODES, ENVIRONMENT_RAMPS, ELEVATION_COLORS,
+                      FLOW_COLORS, LAKE_COLOR, LAKE_COLORS, MOISTURE_COLORS,
+                      OCEAN_COLOR, RIVER_COLOR, SLOPE_COLORS, TERRAIN_RIVER_COLOR, ViewMode, map_pixels, wind_scale)
 from .rivers import draw_rivers
+from .theme import ACCENT, BACKGROUND, BORDER, PANEL, SECONDARY, TEXT
+from .world_editor import WorldEditor
 
-
-BACKGROUND = (15, 25, 31)
-PANEL = (22, 35, 42)
-BORDER = (53, 73, 78)
-TEXT = (233, 234, 218)
-SECONDARY = (161, 184, 184)
-ACCENT = (181, 220, 163)
 
 WINDOW_SIZE = (1080, 700)
+LAYERS = {
+    "Geography": tuple(ViewMode)[:8],
+    "Climate": (ViewMode.TEMPERATURE, ViewMode.RAINFALL, ViewMode.WIND, ViewMode.SUNLIGHT,
+                ViewMode.HUMIDITY, ViewMode.EVAPORATION),
+    "Habitat": (ViewMode.BIOME, ViewMode.FERTILITY, ViewMode.NUTRIENTS, ViewMode.PRODUCTIVITY, ViewMode.MOISTURE),
+}
 
 
 class Viewer:
@@ -29,6 +34,12 @@ class Viewer:
         self.screen = screen
         self.config = config
         self.mode = ViewMode.TERRAIN
+        self.group = "Geography"
+        self.last_modes = {group: modes[0] for group, modes in LAYERS.items()}
+        self.world_editor = None
+        self.frame_rate = 0.0
+        self.tick_ms = 0.0
+        self.refresh_delay = 0.0
         self.fullscreen = False
         self.windowed_size = screen.get_size()
         self.layout_size = None
@@ -54,13 +65,19 @@ class Viewer:
         self.panel_x = self.panel_area.x + px(18)
         inner_width = panel_width - 2 * px(18)
         button_width = (inner_width - px(7)) // 2
-        self.mode_buttons = {
-            mode: pygame.Rect(self.panel_x + (index % 2) * (button_width + px(7)),
-                              top + px(37 + (index // 2) * 28), button_width, px(24))
-            for index, mode in enumerate(ViewMode)
+        self.layer_buttons = {
+            group: {mode: pygame.Rect(self.panel_x + (index % 2) * (button_width + px(7)),
+                                      top + px(68 + (index // 2) * 26), button_width, px(23))
+                    for index, mode in enumerate(modes)}
+            for group, modes in LAYERS.items()
         }
-        self.regenerate_button = pygame.Rect(self.panel_x, self.panel_area.bottom - px(40),
-                                             inner_width, px(28))
+        self.tab_buttons = {tab: pygame.Rect(self.panel_x + px(x), top + px(35), px(w), px(25))
+                            for tab, x, w in (("Geography", 0, 100), ("Climate", 105, 87), ("Habitat", 197, 87))}
+        self.sim_buttons = {action: pygame.Rect(self.panel_x + px(x), top + px(480), px(w), px(25))
+                            for action, x, w in (("play", 0, 83), ("step", 89, 65), ("slower", 166, 36),
+                                                 ("faster", 248, 36))}
+        self.regenerate_button = pygame.Rect(self.panel_x, self.panel_area.bottom - px(38), button_width, px(27))
+        self.world_button = self.regenerate_button.move(button_width + px(7), 0)
         font_sizes = tuple(max(1, px(size)) for size in (30, 15, 17))
         if font_sizes != self.font_sizes:
             self.title_font = pygame.font.SysFont("segoeui", font_sizes[0], bold=True)
@@ -70,6 +87,10 @@ class Viewer:
 
     def ui_px(self, value: int) -> int:
         return round(value * self.ui_scale)
+
+    @property
+    def mode_buttons(self) -> dict:
+        return self.layer_buttons[self.group]
 
     def toggle_fullscreen(self) -> None:
         if self.fullscreen:
@@ -87,6 +108,7 @@ class Viewer:
 
     def generate(self) -> None:
         self.world = generate_world(self.config)
+        self.environment = Environment(self.world, self.config)
         terrain, water = self.world.terrain, self.world.hydrology
         self.mean_elevation = terrain.elevation.mean()
         self.peak_slope = terrain.slope.max()
@@ -98,6 +120,7 @@ class Viewer:
         self.flow_unit = "cells" if self.config.climate.runoff_mode == "uniform" else "equiv."
         self.peak_depth = water.lake_depth.max()
         self.selected = None
+        self.tick_ms = 0.0
         self.set_mode(self.mode)
 
     def regenerate(self) -> None:
@@ -106,8 +129,15 @@ class Viewer:
         self.generate()
 
     def set_mode(self, mode: ViewMode) -> None:
+        if mode not in LAYERS[self.group]:
+            self.group = next(group for group, modes in LAYERS.items() if mode in modes)
         self.mode = mode
-        pixels = map_pixels(self.world, self.config.sea_level, mode)
+        self.last_modes[self.group] = mode
+        self.refresh_map()
+
+    def refresh_map(self) -> None:
+        mode = self.mode
+        pixels = map_pixels(self.world, self.config.sea_level, mode, self.environment)
         # Pygame surfarrays are indexed [x, y, channel].
         self.map_image = pygame.surfarray.make_surface(pixels.swapaxes(0, 1)).convert()
         if mode in (ViewMode.TERRAIN, ViewMode.WATER):
@@ -118,6 +148,47 @@ class Viewer:
             color = TERRAIN_RIVER_COLOR if mode is ViewMode.TERRAIN else RIVER_COLOR
             draw_rivers(self.map_image, self.world.hydrology, self.world.hydrology.channel_threshold, detail, color)
         self.scaled_map = self.map_image
+        self.map_tick = self.environment.tick
+        self.refresh_delay = 0.16
+
+    def select_group(self, group: str) -> None:
+        self.group = group
+        self.set_mode(self.last_modes[group])
+
+    def advance(self, seconds: float) -> None:
+        if self.world_editor is not None:
+            return
+        start = perf_counter()
+        steps = self.environment.advance(seconds)
+        if steps:
+            self.tick_ms = (perf_counter() - start) * 1000 / steps
+        self.refresh_delay -= seconds
+        if self.mode in DYNAMIC_MODES and self.map_tick != self.environment.tick and self.refresh_delay <= 0:
+            self.refresh_map()
+
+    def simulation_action(self, action: str) -> None:
+        if action == "play":
+            self.environment.paused = not self.environment.paused
+        elif action == "step":
+            self.environment.paused = True
+            start = perf_counter()
+            self.environment.step()
+            self.tick_ms = (perf_counter() - start) * 1000
+            if self.mode in DYNAMIC_MODES:
+                self.refresh_map()
+        elif action == "slower":
+            self.environment.speed = max(0.25, self.environment.speed / 2)
+        elif action == "faster":
+            self.environment.speed = min(8, self.environment.speed * 2)
+
+    def open_editor(self) -> None:
+        self.drag_button = None
+        self.world_editor = WorldEditor(self.config)
+        pygame.key.start_text_input()
+
+    def close_editor(self) -> None:
+        pygame.key.stop_text_input()
+        self.world_editor = None
 
     def map_scale(self) -> float:
         return self.zoom * min(self.map_area.width / self.config.width,
@@ -152,17 +223,31 @@ class Viewer:
         if event.type in (pygame.WINDOWSIZECHANGED, pygame.WINDOWRESIZED, pygame.VIDEORESIZE):
             # Pygame 2 resizes the display surface automatically in windowed mode.
             self.update_layout()
+        elif event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
+            self.toggle_fullscreen()
+        elif self.world_editor is not None:
+            self.world_editor.handle(event, self)
         elif event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
                 return False
             if pygame.K_1 <= event.key <= pygame.K_8:
-                self.set_mode(tuple(ViewMode)[event.key - pygame.K_1])
+                self.group = "Geography"
+                self.set_mode(LAYERS[self.group][event.key - pygame.K_1])
             elif event.key == pygame.K_r:
                 self.regenerate()
             elif event.key == pygame.K_HOME:
                 self.reset_view()
-            elif event.key == pygame.K_F11:
-                self.toggle_fullscreen()
+            elif event.key == pygame.K_g:
+                self.open_editor()
+            elif event.key == pygame.K_TAB:
+                groups = tuple(LAYERS)
+                self.select_group(groups[(groups.index(self.group) + 1) % len(groups)])
+            elif event.key == pygame.K_SPACE:
+                self.simulation_action("play")
+            elif event.key == pygame.K_PERIOD:
+                self.simulation_action("step")
+            elif event.key in (pygame.K_MINUS, pygame.K_EQUALS):
+                self.simulation_action("slower" if event.key == pygame.K_MINUS else "faster")
         elif event.type == pygame.MOUSEWHEEL:
             position = pygame.mouse.get_pos()
             if self.map_area.collidepoint(position):
@@ -176,6 +261,16 @@ class Viewer:
             elif event.button == 1:
                 if self.regenerate_button.collidepoint(event.pos):
                     self.regenerate()
+                if self.world_button.collidepoint(event.pos):
+                    self.open_editor()
+                for group, button in self.tab_buttons.items():
+                    if button.collidepoint(event.pos):
+                        self.select_group(group)
+                        break
+                for action, button in self.sim_buttons.items():
+                    if button.collidepoint(event.pos):
+                        self.simulation_action(action)
+                        break
                 for mode, button in self.mode_buttons.items():
                     if button.collidepoint(event.pos):
                         self.set_mode(mode)
@@ -208,9 +303,12 @@ class Viewer:
         pygame.draw.rect(self.screen, (10, 19, 26), self.map_area)
         rect = self.map_rect()
         if self.scaled_map.get_size() != rect.size:
-            self.scaled_map = pygame.transform.smoothscale(self.map_image, rect.size)
+            scaler = pygame.transform.scale if self.mode is ViewMode.BIOME else pygame.transform.smoothscale
+            self.scaled_map = scaler(self.map_image, rect.size)
         self.screen.set_clip(self.map_area)
         self.screen.blit(self.scaled_map, rect)
+        if self.mode is ViewMode.WIND:
+            self.draw_wind(rect)
         if self.selected is not None:
             x, y = self.selected
             marker = (round(rect.x + (x + 0.5) * rect.width / self.config.width),
@@ -220,8 +318,31 @@ class Viewer:
         self.screen.set_clip(None)
         pygame.draw.rect(self.screen, BORDER, self.map_area, 1)
 
+    def draw_wind(self, rect: pygame.Rect) -> None:
+        climate = self.world.climate
+        width, height = self.config.width, self.config.height
+        limit = wind_scale(self.environment)
+        x_step, y_step = max(1, width // 13), max(1, height // 11)
+        for y in range(y_step // 2, height, y_step):
+            for x in range(x_step // 2, width, x_step):
+                center = pygame.Vector2(rect.x + (x + 0.5) * rect.width / width,
+                                        rect.y + (y + 0.5) * rect.height / height)
+                if not self.map_area.collidepoint(center):
+                    continue
+                vector = pygame.Vector2(climate.wind_east[y, x], climate.wind_south[y, x])
+                if vector.length_squared() <= 0.01:
+                    continue
+                heading = vector.normalize()
+                length = self.ui_px(4) + self.ui_px(6) * min(1, vector.length() / limit)
+                tail = center - heading * length
+                tip = center + heading * length
+                wing = heading.rotate(90) * self.ui_px(3)
+                base = tip - heading * self.ui_px(5)
+                pygame.draw.line(self.screen, TEXT, tail, tip, max(1, self.ui_px(1)))
+                pygame.draw.polygon(self.screen, TEXT, (tip, base + wing, base - wing))
+
     def draw_legend(self) -> None:
-        y = self.panel_area.top + self.ui_px(159)
+        y = self.panel_area.top + self.ui_px(184)
         if self.mode in (ViewMode.TERRAIN, ViewMode.WATER):
             river_color = TERRAIN_RIVER_COLOR if self.mode is ViewMode.TERRAIN else RIVER_COLOR
             swatches = (("Ocean", OCEAN_COLOR), ("Lake", LAKE_COLOR), ("River", river_color))
@@ -232,30 +353,72 @@ class Viewer:
                 self.text(label, x + self.ui_px(18), y, color=SECONDARY)
             return
         if self.mode is ViewMode.WATERSHED:
-            self.panel_text("Colors identify shared drainage outlets", 159, color=SECONDARY)
+            self.panel_text("Colors identify shared drainage outlets", 184, color=SECONDARY)
+            return
+        if self.mode is ViewMode.BIOME:
+            names = ("Ocean", "Freshwater", "Wetland", "Desert", "Semi-arid", "Grassland",
+                     "Temperate", "Tropical", "Boreal", "Tundra", "Alpine", "Ice / snow")
+            for index, (color, name) in enumerate(zip(BIOME_COLORS, names)):
+                x = self.panel_x + self.ui_px((index % 3) * 94)
+                top = y + self.ui_px((index // 3) * 23)
+                pygame.draw.rect(self.screen, color, (x, top + self.ui_px(4), self.ui_px(10), self.ui_px(10)),
+                                 border_radius=2)
+                self.text(name, x + self.ui_px(14), top, color=SECONDARY)
             return
 
-        colors, label = {
-            ViewMode.ELEVATION: (ELEVATION_COLORS, "Elevation  0  →  1"),
-            ViewMode.SLOPE: (SLOPE_COLORS, f"Slope  0  →  {self.peak_slope:.4f} per cell"),
-            ViewMode.FLOW: (FLOW_COLORS, f"Runoff  0  →  {self.peak_flow:,.0f} {self.flow_unit} · log"),
-            ViewMode.MOISTURE: (MOISTURE_COLORS, "Soil moisture  0  →  1"),
-            ViewMode.LAKE_DEPTH: (LAKE_COLORS, f"Lake depth  0  →  {self.peak_depth:.3f}"),
-        }[self.mode]
+        if self.mode in ENVIRONMENT_RAMPS:
+            stops, colors = ENVIRONMENT_RAMPS[self.mode]
+            label = {
+                ViewMode.TEMPERATURE: f"{stops[0]}  →  {stops[-1]} °C",
+                ViewMode.RAINFALL: f"0  →  {stops[-1]}+ mm/day · estimated",
+                ViewMode.WIND: f"0  →  {wind_scale(self.environment):.1f} m/s · arrows show direction",
+                ViewMode.SUNLIGHT: "Relative sunlight  0  →  1",
+                ViewMode.HUMIDITY: "Estimated humidity  0  →  1",
+                ViewMode.EVAPORATION: f"0  →  {stops[-1]}+ mm/day · potential",
+                ViewMode.FERTILITY: "Soil fertility  0  →  1",
+                ViewMode.NUTRIENTS: f"0  →  {self.config.resources.carrying_capacity:g} nutrient units",
+                ViewMode.PRODUCTIVITY: "Relative productivity  0  →  1",
+            }[self.mode]
+        else:
+            colors, label = {
+                ViewMode.ELEVATION: (ELEVATION_COLORS, "Elevation  0  →  1"),
+                ViewMode.SLOPE: (SLOPE_COLORS, f"Slope  0  →  {self.peak_slope:.4f} per cell"),
+                ViewMode.FLOW: (FLOW_COLORS, f"Runoff  0  →  {self.peak_flow:,.0f} {self.flow_unit} · log"),
+                ViewMode.MOISTURE: (MOISTURE_COLORS, "Estimated soil moisture  0  →  1"),
+                ViewMode.LAKE_DEPTH: (LAKE_COLORS, f"Normalized depth  0  →  {self.peak_depth:.3f}"),
+            }[self.mode]
         for index, color in enumerate(colors):
             pygame.draw.rect(self.screen, color, (self.panel_x + self.ui_px(index * 71), y,
                                                   self.ui_px(71), max(1, self.ui_px(4))))
-        self.panel_text(label, 167, color=SECONDARY)
+        self.panel_text(label, 193, color=SECONDARY)
 
     def draw_inspector(self) -> None:
-        self.label("LOCATION", 313)
+        self.label("LOCATION", 310)
         if self.selected is None:
-            self.panel_text("Click the map to inspect a cell", 335, color=SECONDARY)
+            self.panel_text("Click the map to inspect a cell", 333, color=SECONDARY)
             return
 
         x, y = self.selected
         cell = y, x
         terrain, water = self.world.terrain, self.world.hydrology
+        weather, resources = self.environment.weather, self.environment.resources
+        habitat = BIOME_NAMES[self.world.biomes[cell]]
+        if self.group == "Climate":
+            wind = np.hypot(self.world.climate.wind_east[cell], self.world.climate.wind_south[cell])
+            self.panel_text(f"x {x}   y {y}   ·   {habitat}", 333)
+            self.panel_text(f"Temperature {weather.temperature[cell]:.1f} °C", 352)
+            self.panel_text(f"Rain {weather.rainfall[cell]:.2f}   Evap. {weather.evaporation[cell]:.2f} mm/day", 371)
+            self.panel_text(f"Humidity {weather.humidity[cell]:.0%}   Light {weather.sunlight[cell]:.0%}", 390)
+            self.panel_text(f"Wind {wind:.1f} m/s toward {self.config.climate.wind_direction:.0f}°", 409)
+            return
+        if self.group == "Habitat":
+            soil = self.world.soil
+            self.panel_text(f"x {x}   y {y}   ·   {habitat}", 333)
+            self.panel_text(f"Soil moisture {resources.moisture[cell]:.2f}   Retention {soil.retention[cell]:.2f}", 352)
+            self.panel_text(f"Fertility {soil.fertility[cell]:.2f}   Productivity {resources.productivity[cell]:.2f}", 371)
+            self.panel_text(f"Nutrients {resources.nutrients[cell]:.1f} / {soil.capacity[cell]:.1f} units", 390)
+            self.panel_text("Habitat potential from climate normals", 409, color=SECONDARY)
+            return
         lake_id = water.lake_id[cell]
         if water.ocean[cell]:
             surface = "Ocean"
@@ -271,7 +434,7 @@ class Viewer:
 
         self.panel_text(f"x {x}   y {y}   ·   {surface}", 335)
         self.panel_text(f"Elevation {terrain.elevation[cell]:.3f}   Drainage {water.conditioned_elevation[cell]:.3f}", 354)
-        moisture = "—" if water.ocean[cell] else f"{water.soil_moisture[cell]:.2f}"
+        moisture = "—" if water.ocean[cell] else f"{resources.moisture[cell]:.2f}"
         self.panel_text(f"Slope {terrain.slope[cell]:.4f}   Moisture {moisture}", 373)
         self.panel_text(f"Runoff {water.accumulation[cell]:,.0f}   Watershed {water.watershed[cell]}", 392)
         depth = f"   ·   Depth {water.lake_depth[cell]:.3f}" if lake_id else ""
@@ -281,35 +444,54 @@ class Viewer:
         px = self.ui_px
         self.screen.fill(BACKGROUND)
         self.text("AETHER", px(20), px(13), font=self.title_font)
-        self.text("Hydrology  /  v0.1.3", px(161), px(25), color=SECONDARY)
+        self.text("Environment  /  v0.2.0", px(161), px(25), color=SECONDARY)
         zoom = f"{self.zoom:.2f}×"
         self.text(zoom, self.map_area.right - self.body_font.size(zoom)[0], px(25), color=SECONDARY)
         self.draw_map()
         pygame.draw.rect(self.screen, PANEL, self.panel_area, border_radius=6)
-        self.label("MAP VIEW", 17)
+        self.label("MAP LAYERS", 13)
+        for group, button in self.tab_buttons.items():
+            self.button(button, group, self.group == group)
         for index, (mode, rect) in enumerate(self.mode_buttons.items(), start=1):
-            self.button(rect, f"{index}  {mode.value}", mode is self.mode)
+            label = f"{index}  {mode.value}" if self.group == "Geography" else mode.value
+            self.button(rect, label, mode is self.mode)
         self.draw_legend()
 
-        self.label("WORLD", 205)
         seed = str(self.config.seed)
         dimensions = f"{self.config.width} × {self.config.height}"
-        if self.body_font.size(f"Seed {seed}   ·   {dimensions}")[0] > self.regenerate_button.width:
+        if self.body_font.size(f"Seed {seed}   ·   {dimensions}")[0] > self.panel_area.width - px(35):
             seed = seed[:8] + "…" + seed[-5:]
-        land_share = 1 - self.ocean_share - self.lake_share
-        self.panel_text(f"Seed {seed}   ·   {dimensions}", 226)
-        self.panel_text(f"Land {land_share:.1%}   Ocean {self.ocean_share:.1%}   Lake {self.lake_share:.1%}", 245)
-        self.panel_text(f"Lakes {self.lake_count:,}   River cells {self.river_count:,}", 264)
-        self.panel_text(f"Sea level {self.config.sea_level:.3g}   Mean elev. {self.mean_elevation:.3f}", 283)
+        if self.mode is ViewMode.BIOME:
+            self.panel_text(f"Seed {seed}   ·   {dimensions}", 281, color=SECONDARY)
+        else:
+            self.label("WORLD", 216)
+            land_share = 1 - self.ocean_share - self.lake_share
+            self.panel_text(f"Seed {seed}   ·   {dimensions}", 237)
+            self.panel_text(f"Land {land_share:.1%}   Ocean {self.ocean_share:.1%}   Lake {self.lake_share:.1%}", 255)
+            self.panel_text(f"Lakes {self.lake_count:,}   River cells {self.river_count:,}", 273)
+            self.panel_text(f"Sea level {self.config.sea_level:.3g}   Mean elev. {self.mean_elevation:.3f}", 291)
         self.draw_inspector()
 
-        self.label("CONTROLS", 442)
-        self.panel_text("Scroll to zoom · Click to inspect", 465, color=SECONDARY)
-        self.panel_text("Right or middle drag to pan", 486, color=SECONDARY)
-        self.panel_text("Home to reset view · Esc to quit", 507, color=SECONDARY)
-        self.panel_text("F11 to toggle fullscreen", 528, color=SECONDARY)
-        self.button(self.regenerate_button, "R   Regenerate world", True)
+        self.draw_simulation()
+        self.button(self.regenerate_button, "R  New seed", False)
+        self.button(self.world_button, "G  Configure", True)
+        if self.world_editor is not None:
+            self.world_editor.draw(self)
         pygame.display.flip()
+
+    def draw_simulation(self) -> None:
+        sim = self.environment
+        self.label("SIMULATION", 439)
+        hour, minute = divmod(int(round(sim.hour * 60)), 60)
+        self.panel_text(f"Day {int(sim.days) + 1}   {hour:02d}:{minute:02d}   ·   {sim.season}", 458)
+        self.button(self.sim_buttons["play"], "Play" if sim.paused else "Pause", not sim.paused)
+        self.button(self.sim_buttons["step"], "Step", False)
+        self.button(self.sim_buttons["slower"], "−", False)
+        self.text(f"{sim.speed:g}×", self.panel_x + self.ui_px(210), self.panel_area.top + self.ui_px(482))
+        self.button(self.sim_buttons["faster"], "+", False)
+        self.panel_text(f"{self.frame_rate:.0f} FPS   ·   {self.tick_ms:.1f} ms/tick   ·   Tick {sim.tick:,}", 508, color=SECONDARY)
+        self.panel_text("Wheel zoom · Right drag · Click inspect", 529, color=SECONDARY)
+        self.panel_text("Home reset · F11 fullscreen · Esc quit", 548, color=SECONDARY)
 
 
 def run(config: WorldConfig) -> None:
@@ -317,14 +499,16 @@ def run(config: WorldConfig) -> None:
     pygame.font.init()
     try:
         screen = pygame.display.set_mode(WINDOW_SIZE, pygame.RESIZABLE)
-        pygame.display.set_caption("AETHER — Hydrology")
+        pygame.display.set_caption("AETHER — Environment")
         viewer = Viewer(screen, config)
-        viewer.draw()
+        clock = pygame.time.Clock()
         while True:
-            first_event = pygame.event.wait()
-            for event in (first_event, *pygame.event.get()):
+            elapsed = clock.tick(60) / 1000
+            for event in pygame.event.get():
                 if not viewer.handle_event(event):
                     return
+            viewer.frame_rate = clock.get_fps()
+            viewer.advance(elapsed)
             viewer.draw()
     finally:
         pygame.quit()

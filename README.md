@@ -1,6 +1,6 @@
 # AETHER
 
-AETHER is an Earth-inspired, configurable artificial-life sandbox. In v0.1.3 Hydrology, explore seeded terrain with oceans, rivers, lakes, watersheds, and soil moisture, and inspect how individual cells drain.
+AETHER is an Earth-inspired, configurable artificial-life sandbox. In v0.2.0 Environment, explore seeded terrain, rivers, climate, soils, and potential habitats, and watch seasonal changes and nutrient regeneration over simulated time.
 
 ## Launch on Windows PowerShell
 
@@ -20,6 +20,9 @@ Use `--seed 12345` alongside `--config` to reopen a world with that seed and the
 | `1`–`4` or map view buttons | Terrain, Elevation, Slope, and Water |
 | `5`–`8` or map view buttons | Flow accumulation, Watersheds, Soil moisture, and Lake depth |
 | `R` or **Regenerate world** | Generate a new seed using the current settings |
+| `Tab` or sidebar tabs | Switch between Geography, Climate, and Habitat layers |
+| `G` or **Configure** | Change the seed, grid dimensions, and sea level, then regenerate |
+| `Space`, `.`, `-` / `=` | Pause or resume, advance a single tick, or halve or double simulation speed |
 | Left-click the map | Inspect coordinates, surface type, original and conditioned elevation, slope, moisture, runoff, watershed, downstream cell, and lake depth where applicable |
 | Mouse wheel | Zoom around the pointer |
 | Right or middle mouse drag | Pan the map |
