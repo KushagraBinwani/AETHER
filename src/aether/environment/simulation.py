@@ -1,8 +1,10 @@
 """Fixed-step environmental updates over precomputed world fields."""
 
+import numpy as np
+
 from .config import WorldConfig
 from .resources import initialize_resources, update_resources
-from .seasons import weather_at
+from .seasons import WeatherDrivers
 from .world import World
 
 
@@ -16,7 +18,9 @@ class Environment:
         self._credit = 0.0
         self.step_days = config.clock.tick_hours / config.clock.day_hours
         self.start_days = config.clock.initial_day + config.clock.initial_hour / config.clock.day_hours
-        self.weather = weather_at(world.climate, config.climate, config.clock, self.days)
+        self.drivers = WeatherDrivers.from_climate(world.climate, config.clock)
+        self.freshwater = world.hydrology.soil_moisture.astype(np.float32)
+        self.weather = self.drivers.at(config.climate, config.clock, self.days)
         self.resources = initialize_resources(world.soil, world.hydrology, world.climate, config.resources)
         self._update_resources(0)
 
@@ -37,12 +41,12 @@ class Environment:
 
     def step(self) -> None:
         self.tick += 1
-        self.weather = weather_at(self.world.climate, self.config.climate, self.config.clock, self.days)
+        self.weather = self.drivers.at(self.config.climate, self.config.clock, self.days)
         self._update_resources(self.step_days)
 
     def _update_resources(self, duration: float) -> None:
         weather = self.weather
-        update_resources(self.resources, self.world.soil, self.world.hydrology.soil_moisture,
+        update_resources(self.resources, self.world.soil, self.freshwater,
                          self.config.resources, weather.temperature, weather.sunlight,
                          weather.rainfall, weather.evaporation, duration)
 

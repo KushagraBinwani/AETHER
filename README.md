@@ -19,7 +19,7 @@ Use `--seed 12345` alongside `--config` to reopen a world with that seed and the
 | --- | --- |
 | `1`–`4` or map view buttons | Terrain, Elevation, Slope, and Water |
 | `5`–`8` or map view buttons | Flow accumulation, Watersheds, Soil moisture, and Lake depth |
-| `R` or **Regenerate world** | Generate a new seed using the current settings |
+| `R` or **New seed** | Generate a new seed using the current settings |
 | `Tab` or sidebar tabs | Switch between Geography, Climate, and Habitat layers |
 | `G` or **Configure** | Select a world preset or edit the seed, grid dimensions, and sea level, then regenerate |
 | `Space`, `.`, `-` / `=` | Pause or resume, advance a single tick, or halve or double simulation speed |
@@ -70,4 +70,10 @@ The [environment design](docs/ENVIRONMENT.md) documents units, dependencies, and
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest
+```
+
+Run the [headless benchmark](scripts/benchmark_environment.py) to measure generation and time per simulation tick on your machine.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/benchmark_environment.py
 ```

@@ -85,3 +85,17 @@ def test_configure_applies_a_preset_with_seed_override(display):
     assert viewer.world_editor is None
     assert viewer.config.climate == load_preset("frozen").climate
     assert viewer.config.seed == 27 and viewer.world.terrain.elevation.shape == (64, 78)
+
+
+def test_live_overlay_at_max_zoom_scales_only_the_viewport(display):
+    viewer = Viewer(pygame.display.set_mode((1366, 768)), WorldConfig(width=220, height=171))
+    viewer.set_mode(ViewMode.TEMPERATURE)
+    viewer.zoom = 5
+    viewer.pan.update(7, -4)
+    viewer.draw()
+    rect = viewer.map_rect()
+    x, y = viewer.map_area.center
+    _click(viewer, pygame.Rect(x, y, 1, 1))
+    assert viewer.selected == ((x - rect.left) * 220 // rect.width, (y - rect.top) * 171 // rect.height)
+    assert rect.width > 2 * viewer.scaled_map.get_width()
+    assert rect.height > 2 * viewer.scaled_map.get_height()

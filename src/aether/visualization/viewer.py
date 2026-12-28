@@ -148,6 +148,7 @@ class Viewer:
             color = TERRAIN_RIVER_COLOR if mode is ViewMode.TERRAIN else RIVER_COLOR
             draw_rivers(self.map_image, self.world.hydrology, self.world.hydrology.channel_threshold, detail, color)
         self.scaled_map = self.map_image
+        self.scale_key = None
         self.map_tick = self.environment.tick
         self.refresh_delay = 0.16
 
@@ -302,11 +303,10 @@ class Viewer:
     def draw_map(self) -> None:
         pygame.draw.rect(self.screen, (10, 19, 26), self.map_area)
         rect = self.map_rect()
-        if self.scaled_map.get_size() != rect.size:
-            scaler = pygame.transform.scale if self.mode is ViewMode.BIOME else pygame.transform.smoothscale
-            self.scaled_map = scaler(self.map_image, rect.size)
         self.screen.set_clip(self.map_area)
-        self.screen.blit(self.scaled_map, rect)
+        visible = rect.clip(self.map_area)
+        if visible:
+            self.blit_map(rect, visible)
         if self.mode is ViewMode.WIND:
             self.draw_wind(rect)
         if self.selected is not None:
@@ -317,6 +317,28 @@ class Viewer:
             pygame.draw.circle(self.screen, TEXT, marker, 6, 1)
         self.screen.set_clip(None)
         pygame.draw.rect(self.screen, BORDER, self.map_area, 1)
+
+    def blit_map(self, rect: pygame.Rect, visible: pygame.Rect) -> None:
+        # Scale only the visible texture cells, with one source cell of filtering margin.
+        width, height = self.map_image.get_size()
+        crop = self.map_image.get_rect()
+        if visible != rect:
+            crop.left = max(0, (visible.left - rect.left) * width // rect.width - 1)
+            crop.top = max(0, (visible.top - rect.top) * height // rect.height - 1)
+            right = min(width, ((visible.right - rect.left) * width + rect.width - 1) // rect.width + 1)
+            bottom = min(height, ((visible.bottom - rect.top) * height + rect.height - 1) // rect.height + 1)
+            crop.width, crop.height = right - crop.left, bottom - crop.top
+
+        left = round(crop.left * rect.width / width)
+        top = round(crop.top * rect.height / height)
+        target_size = (max(1, round(crop.right * rect.width / width) - left),
+                       max(1, round(crop.bottom * rect.height / height) - top))
+        key = crop, target_size
+        if self.scale_key != key:
+            scaler = pygame.transform.scale if self.mode is ViewMode.BIOME else pygame.transform.smoothscale
+            self.scaled_map = scaler(self.map_image.subsurface(crop), target_size)
+            self.scale_key = key
+        self.screen.blit(self.scaled_map, (rect.left + left, rect.top + top))
 
     def draw_wind(self, rect: pygame.Rect) -> None:
         climate = self.world.climate
