@@ -1,0 +1,9 @@
+[world]
+seed = 8
+sea_level = 0.69
+persistence = 0.61
+
+[climate]
+maritime_strength = 0.86
+baseline_precipitation = 3.5
+runoff_mode = "climate"

@@ -2,6 +2,7 @@ import numpy as np
 import pygame
 
 from aether.environment.config import WorldConfig
+from aether.environment.presets import load_preset
 from aether.visualization.palette import ViewMode
 from aether.visualization.viewer import LAYERS, Viewer
 
@@ -69,3 +70,18 @@ def test_world_editor_validates_then_regenerates_from_settings(display):
     assert viewer.world_editor is None and viewer.config.seed == 81
     assert viewer.world.terrain.elevation.shape == (65, 93)
     assert viewer.environment.tick == 0 and viewer.environment.paused
+
+
+def test_configure_applies_a_preset_with_seed_override(display):
+    viewer = Viewer(pygame.display.set_mode((1080, 700)), WorldConfig(width=80, height=65))
+    _key(viewer, pygame.K_g)
+    editor = viewer.world_editor
+    _, cards, _, _, _ = editor.layout(viewer)
+    _click(viewer, cards["frozen"])
+    assert editor.config == load_preset("frozen")
+    editor.values[1:3] = ["78", "64"]
+    viewer.handle_event(pygame.event.Event(pygame.TEXTINPUT, text="27"))
+    _key(viewer, pygame.K_RETURN)
+    assert viewer.world_editor is None
+    assert viewer.config.climate == load_preset("frozen").climate
+    assert viewer.config.seed == 27 and viewer.world.terrain.elevation.shape == (64, 78)

@@ -68,7 +68,10 @@ class WorldConfig:
     @classmethod
     def from_toml(cls, path: str | Path) -> "WorldConfig":
         with Path(path).open("rb") as file:
-            values = tomllib.load(file)
+            return cls.from_mapping(tomllib.load(file))
+
+    @classmethod
+    def from_mapping(cls, values: dict) -> "WorldConfig":
         if not isinstance(values.get("world"), dict):
             raise ValueError("Configuration requires a [world] table")
         return cls(**values["world"], hydrology=HydrologyConfig(**values.get("hydrology", {})),

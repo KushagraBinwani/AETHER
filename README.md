@@ -21,7 +21,7 @@ Use `--seed 12345` alongside `--config` to reopen a world with that seed and the
 | `5`–`8` or map view buttons | Flow accumulation, Watersheds, Soil moisture, and Lake depth |
 | `R` or **Regenerate world** | Generate a new seed using the current settings |
 | `Tab` or sidebar tabs | Switch between Geography, Climate, and Habitat layers |
-| `G` or **Configure** | Change the seed, grid dimensions, and sea level, then regenerate |
+| `G` or **Configure** | Select a world preset or edit the seed, grid dimensions, and sea level, then regenerate |
 | `Space`, `.`, `-` / `=` | Pause or resume, advance a single tick, or halve or double simulation speed |
 | Left-click the map | Inspect coordinates, surface type, original and conditioned elevation, slope, moisture, runoff, watershed, downstream cell, and lake depth where applicable |
 | Mouse wheel | Zoom around the pointer |
@@ -51,6 +51,20 @@ The optional `[hydrology]` table in [`configs/default.toml`](configs/default.tom
 | `moisture_slope_scale` | `0.025` | Slope at which ground retains half of its estimated moisture. |
 
 Flow uses a logarithmic scale so small tributaries remain visible beside large rivers. Watershed colors denote shared outlets. Lake depth is relative to each lake's spill elevation and is shown in normalized elevation units. Soil moisture is a unitless 0–1 estimate. See [Hydrology design](docs/HYDROLOGY.md) for drainage rules, boundary assumptions, and limitations.
+
+## World presets and simulation settings
+
+Choose a preset in **Configure**, or launch one from PowerShell.
+
+```powershell
+.\.venv\Scripts\python.exe -m aether.visualization --preset tropical --seed 17
+```
+
+`--preset` selects `temperate`, `tropical`, `arid`, `frozen`, `mountainous`, or `water`. Each preset is an ordinary [TOML file](src/aether/presets). Copy a file and launch it with `--config` to customize it. The built-in default retains uniform runoff. The example presets use climate-weighted runoff. Both models share the same drainage graph.
+
+The `[world]`, `[hydrology]`, `[climate]`, `[resources]`, `[biomes]`, and `[clock]` settings define a new world and its initial conditions. Edit them in TOML and launch again. The in-app editor applies a preset or changes seed, size, and sea level by regenerating. During a simulation, play, pause, single-step, and speed are live controls. Speed changes the number of ticks per real second while each tick keeps the same simulated duration.
+
+The [environment design](docs/ENVIRONMENT.md) documents units, dependencies, and model limits. Soil moisture and rainfall remain estimates, and static runoff represents contributing area or effective annual-average precipitation.
 
 ## Tests
 

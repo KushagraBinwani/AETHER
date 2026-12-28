@@ -5,6 +5,7 @@ from dataclasses import replace
 import pygame
 
 from aether.environment.config import WorldConfig
+from aether.environment.presets import PRESETS, load_preset
 
 from .theme import ACCENT, BORDER, PANEL, SECONDARY
 
@@ -14,6 +15,10 @@ FIELD_NAMES = ("Seed", "Width", "Height", "Sea level")
 
 class WorldEditor:
     def __init__(self, config: WorldConfig) -> None:
+        self.preset = None
+        self.read_config(config)
+
+    def read_config(self, config: WorldConfig) -> None:
         self.config = config
         self.values = [str(config.seed), str(config.width), str(config.height), str(config.sea_level)]
         self.focus = 0
@@ -22,13 +27,15 @@ class WorldEditor:
 
     def layout(self, viewer):
         px = viewer.ui_px
-        panel = pygame.Rect(0, 0, px(442), px(330))
+        panel = pygame.Rect(0, 0, px(442), px(438))
         panel.center = viewer.screen.get_rect().center
-        rows = [pygame.Rect(panel.left + px(144), panel.top + px(62 + row * 43), px(272), px(31))
+        cards = {name: pygame.Rect(panel.left + px(24 + (i % 2) * 200), panel.top + px(56 + (i // 2) * 29),
+                                   px(192), px(24)) for i, name in enumerate(PRESETS)}
+        rows = [pygame.Rect(panel.left + px(144), panel.top + px(164 + row * 44), px(272), px(31))
                 for row in range(4)]
         cancel = pygame.Rect(panel.left + px(24), panel.bottom - px(49), px(120), px(30))
         apply = pygame.Rect(panel.right - px(171), cancel.top, px(147), px(30))
-        return panel, rows, cancel, apply
+        return panel, cards, rows, cancel, apply
 
     def result(self) -> WorldConfig | None:
         try:
@@ -64,7 +71,12 @@ class WorldEditor:
             self.values[self.focus] = (value + typed)[:22]
             self.replace_next = False
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            _, rows, cancel, submit = self.layout(viewer)
+            _, cards, rows, cancel, submit = self.layout(viewer)
+            for name, card in cards.items():
+                if card.collidepoint(event.pos):
+                    self.read_config(load_preset(name))
+                    self.preset = name
+                    return
             for index, rect in enumerate(rows):
                 if rect.collidepoint(event.pos):
                     self.focus = index
@@ -81,7 +93,7 @@ class WorldEditor:
                 viewer.reset_view()
 
     def draw(self, viewer) -> None:
-        panel, rows, cancel, apply = self.layout(viewer)
+        panel, cards, rows, cancel, apply = self.layout(viewer)
         px = viewer.ui_px
         veil = pygame.Surface(viewer.screen.get_size(), pygame.SRCALPHA)
         veil.fill((6, 13, 19, 185))
@@ -90,10 +102,12 @@ class WorldEditor:
         pygame.draw.rect(viewer.screen, BORDER, panel, 1, border_radius=8)
         left = panel.left + px(24)
         viewer.text("WORLD GENERATION", left, panel.top + px(22), font=viewer.label_font, color=ACCENT)
+        for name, card in cards.items():
+            viewer.button(card, PRESETS[name], self.preset == name)
         for index, (name, value, rect) in enumerate(zip(FIELD_NAMES, self.values, rows)):
             viewer.text(name, left, rect.y + px(5), color=SECONDARY)
             viewer.button(rect, value or " ", index == self.focus)
-        viewer.text(self.error or "Tab to select a field · Enter to generate", left, panel.top + px(243),
+        viewer.text(self.error or "Tab to select a field · Enter to generate", left, panel.top + px(354),
                     color=(236, 158, 132) if self.error else SECONDARY)
         viewer.button(cancel, "Cancel", False)
         viewer.button(apply, "Generate world", True)
