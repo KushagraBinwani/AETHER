@@ -115,7 +115,7 @@ class Viewer:
             scaler = pygame.transform.smoothscale if mode is ViewMode.TERRAIN else pygame.transform.scale
             self.map_image = scaler(self.map_image, size)
             color = TERRAIN_RIVER_COLOR if mode is ViewMode.TERRAIN else RIVER_COLOR
-            draw_rivers(self.map_image, self.world.hydrology, self.config.hydrology.river_threshold, detail, color)
+            draw_rivers(self.map_image, self.world.hydrology, self.world.hydrology.channel_threshold, detail, color)
         self.scaled_map = self.map_image
 
     def map_scale(self) -> float:

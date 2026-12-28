@@ -41,7 +41,8 @@ The optional `[hydrology]` table in [`configs/default.toml`](configs/default.tom
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `river_threshold` | `220` | Minimum accumulated runoff, in contributing cells, to draw a river. Lower values show smaller tributaries. |
+| `river_threshold` | `220` | Minimum contributing area to draw a river, measured in cells on a reference 512 × 512 grid. |
+| `scale_river_threshold` | `true` | Treat dimensions as samples of the same extent. Set to `false` to count contributing cells directly. |
 | `lake_min_depth` | `0.002` | Minimum peak depth of a lake basin, in normalized elevation units. Retained lakes include their shallower shores. |
 | `moisture_distance` | `14.0` | Distance in cells over which the freshwater contribution to soil moisture falls to about 37%. |
 | `moisture_slope_scale` | `0.025` | Slope at which ground retains half of its estimated moisture. |

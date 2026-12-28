@@ -7,7 +7,7 @@ import pygame
 
 from aether.environment.hydrology import Hydrology
 
-def draw_rivers(surface: pygame.Surface, water: Hydrology, threshold: int,
+def draw_rivers(surface: pygame.Surface, water: Hydrology, threshold: float,
                 detail: int, river_color: tuple[int, int, int]) -> None:
     """Draw bank and water strokes between D8 cell centers at texture resolution."""
     width = water.river.shape[1]

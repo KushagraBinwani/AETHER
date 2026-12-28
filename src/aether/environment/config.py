@@ -12,6 +12,7 @@ class HydrologyConfig:
     lake_min_depth: float = 0.002
     moisture_distance: float = 14.0
     moisture_slope_scale: float = 0.025
+    scale_river_threshold: bool = True
 
     def __post_init__(self) -> None:
         if type(self.river_threshold) is not int or self.river_threshold < 1:
@@ -22,6 +23,8 @@ class HydrologyConfig:
                 raise ValueError(f"{name} must be finite and positive")
         if self.lake_min_depth > 1:
             raise ValueError("lake_min_depth must be at most 1")
+        if type(self.scale_river_threshold) is not bool:
+            raise ValueError("scale_river_threshold must be true or false")
 
 
 @dataclass(frozen=True, slots=True)

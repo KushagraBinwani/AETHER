@@ -170,3 +170,15 @@ def test_hydrology_config_loads_from_toml_and_defaults_when_omitted(tmp_path):
 def test_invalid_hydrology_settings_are_rejected(settings):
     with pytest.raises(ValueError, match=next(iter(settings))):
         HydrologyConfig(**settings)
+
+
+def test_channel_threshold_tracks_reference_area_or_exact_cells():
+    base = WorldConfig(width=128, height=256)
+    coarse = generate_world(base).hydrology
+    fine = generate_world(replace(base, width=256, height=256)).hydrology
+    assert coarse.channel_threshold == pytest.approx(220 / 8)
+    assert fine.channel_threshold == pytest.approx(220 / 4)
+    fixed = generate_world(replace(base, hydrology=HydrologyConfig(scale_river_threshold=False))).hydrology
+    assert fixed.channel_threshold == 220
+    np.testing.assert_array_equal(fixed.accumulation, coarse.accumulation)
+    assert (coarse.river | ~fixed.river).all()

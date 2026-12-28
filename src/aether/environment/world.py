@@ -15,5 +15,6 @@ class World:
 
 def generate_world(config: WorldConfig) -> World:
     terrain = generate_terrain(config)
-    hydrology = calculate_hydrology(terrain, config.sea_level, config.hydrology)
+    cell_area = 512**2 / terrain.elevation.size
+    hydrology = calculate_hydrology(terrain, config.sea_level, config.hydrology, cell_area=cell_area)
     return World(terrain, hydrology)

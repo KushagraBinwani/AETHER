@@ -30,6 +30,7 @@ class Hydrology:
     river: NDArray[np.bool_]
     watershed: NDArray[np.intp]
     soil_moisture: NDArray[np.float64]
+    channel_threshold: float
 
 
 def _perimeter(shape: tuple[int, int]) -> NDArray[np.bool_]:
@@ -152,7 +153,8 @@ def _accumulate(downstream: NDArray, ocean: NDArray) -> tuple[NDArray, NDArray]:
             np.array(watershed, dtype=np.intp).reshape(downstream.shape))
 
 
-def calculate_hydrology(terrain: Terrain, sea_level: float, config: HydrologyConfig) -> Hydrology:
+def calculate_hydrology(terrain: Terrain, sea_level: float, config: HydrologyConfig, *,
+                        cell_area: float = 1.0) -> Hydrology:
     edge = _perimeter(terrain.elevation.shape)
     ocean = ndimage.binary_propagation(edge & terrain.water, structure=CONNECTIVITY, mask=terrain.water)
     surface = np.where(ocean, sea_level, terrain.elevation)
@@ -169,7 +171,8 @@ def calculate_hydrology(terrain: Terrain, sea_level: float, config: HydrologyCon
     lake_id = np.where(retained, np.cumsum(retained, dtype=np.int32), 0)[basins]
     wet = lake_id > 0
     lake_depth = np.where(wet, depth, 0.0)
-    river = ~ocean & ~wet & (accumulation >= config.river_threshold)
+    threshold = config.river_threshold / cell_area if config.scale_river_threshold else config.river_threshold
+    river = ~ocean & ~wet & (accumulation >= threshold)
 
     freshwater = wet | river
     retention = 1 / (1 + terrain.slope / config.moisture_slope_scale)
@@ -181,4 +184,4 @@ def calculate_hydrology(terrain: Terrain, sea_level: float, config: HydrologyCon
     moisture[ocean] = 0.0
 
     return Hydrology(ocean, conditioned, downstream, accumulation, lake_id, lake_depth,
-                     river, watershed, moisture)
+                     river, watershed, moisture, threshold)
