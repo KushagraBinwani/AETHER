@@ -1,0 +1,5 @@
+[world]
+width = 512
+height = 512
+seed = 42
+sea_level = 0.40
