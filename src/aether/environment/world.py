@@ -2,8 +2,9 @@
 
 from dataclasses import dataclass
 
+from .climate import Climate, climate_runoff, estimate_climate
 from .config import WorldConfig
-from .hydrology import Hydrology, calculate_hydrology
+from .hydrology import Hydrology, calculate_hydrology, classify_ocean
 from .terrain import Terrain, generate_terrain
 
 
@@ -11,10 +12,15 @@ from .terrain import Terrain, generate_terrain
 class World:
     terrain: Terrain
     hydrology: Hydrology
+    climate: Climate
 
 
 def generate_world(config: WorldConfig) -> World:
     terrain = generate_terrain(config)
+    ocean = classify_ocean(terrain)
+    climate = estimate_climate(terrain, ocean, config.sea_level, config.climate)
+    runoff = climate_runoff(climate) if config.climate.runoff_mode == "climate" else None
     cell_area = 512**2 / terrain.elevation.size
-    hydrology = calculate_hydrology(terrain, config.sea_level, config.hydrology, cell_area=cell_area)
-    return World(terrain, hydrology)
+    hydrology = calculate_hydrology(terrain, config.sea_level, config.hydrology,
+                                    cell_area=cell_area, ocean=ocean, runoff=runoff)
+    return World(terrain, hydrology, climate)

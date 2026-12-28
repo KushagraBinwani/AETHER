@@ -24,13 +24,14 @@ class Hydrology:
     ocean: NDArray[np.bool_]
     conditioned_elevation: NDArray[np.float64]
     downstream: NDArray[np.intp]
-    accumulation: NDArray[np.int64]
+    accumulation: NDArray
     lake_id: NDArray[np.int32]
     lake_depth: NDArray[np.float64]
     river: NDArray[np.bool_]
     watershed: NDArray[np.intp]
     soil_moisture: NDArray[np.float64]
     channel_threshold: float
+    local_runoff: NDArray
 
 
 def _perimeter(shape: tuple[int, int]) -> NDArray[np.bool_]:
@@ -126,12 +127,12 @@ def _drainage(surface: NDArray, ocean: NDArray, edge: NDArray) -> NDArray:
     return downstream
 
 
-def _accumulate(downstream: NDArray, ocean: NDArray) -> tuple[NDArray, NDArray]:
+def _accumulate(downstream: NDArray, local_runoff: NDArray) -> tuple[NDArray, NDArray]:
     """Topological runoff sum followed by a reverse pass that inherits outlet IDs."""
     receivers = downstream.ravel().tolist()
     counts = np.bincount(downstream[downstream >= 0], minlength=downstream.size).tolist()
     order = [index for index, count in enumerate(counts) if count == 0]
-    runoff = (~ocean).ravel().astype(np.int64).tolist()
+    runoff = local_runoff.ravel().tolist()
     # Appending a receiver when its last donor is processed also extends this traversal.
     for index in order:
         receiver = receivers[index]
@@ -149,18 +150,31 @@ def _accumulate(downstream: NDArray, ocean: NDArray) -> tuple[NDArray, NDArray]:
         receiver = receivers[index]
         watershed[index] = index + 1 if receiver < 0 else watershed[receiver]
 
-    return (np.array(runoff, dtype=np.int64).reshape(downstream.shape),
+    return (np.array(runoff, dtype=local_runoff.dtype).reshape(downstream.shape),
             np.array(watershed, dtype=np.intp).reshape(downstream.shape))
 
 
-def calculate_hydrology(terrain: Terrain, sea_level: float, config: HydrologyConfig, *,
-                        cell_area: float = 1.0) -> Hydrology:
+def classify_ocean(terrain: Terrain) -> NDArray[np.bool_]:
     edge = _perimeter(terrain.elevation.shape)
-    ocean = ndimage.binary_propagation(edge & terrain.water, structure=CONNECTIVITY, mask=terrain.water)
+    return ndimage.binary_propagation(edge & terrain.water, structure=CONNECTIVITY, mask=terrain.water)
+
+
+def calculate_hydrology(terrain: Terrain, sea_level: float, config: HydrologyConfig, *,
+                        cell_area: float = 1.0, ocean: NDArray | None = None,
+                        runoff: NDArray | None = None) -> Hydrology:
+    edge = _perimeter(terrain.elevation.shape)
+    if ocean is None:
+        ocean = classify_ocean(terrain)
+    if runoff is None:
+        local_runoff = (~ocean).astype(np.int64)
+    else:
+        if runoff.shape != ocean.shape or not np.isfinite(runoff).all() or (runoff < 0).any():
+            raise ValueError("runoff must have the terrain shape and be finite and nonnegative")
+        local_runoff = np.where(ocean, 0.0, runoff).astype(np.float64, copy=False)
     surface = np.where(ocean, sea_level, terrain.elevation)
     conditioned = _priority_flood(surface, edge | ocean)
     downstream = _drainage(conditioned, ocean, edge)
-    accumulation, watershed = _accumulate(downstream, ocean)
+    accumulation, watershed = _accumulate(downstream, local_runoff)
 
     depth = conditioned - terrain.elevation
     basins, basin_count = ndimage.label(~ocean & (depth > 0), structure=CONNECTIVITY)
@@ -184,4 +198,4 @@ def calculate_hydrology(terrain: Terrain, sea_level: float, config: HydrologyCon
     moisture[ocean] = 0.0
 
     return Hydrology(ocean, conditioned, downstream, accumulation, lake_id, lake_depth,
-                     river, watershed, moisture, threshold)
+                     river, watershed, moisture, threshold, local_runoff)

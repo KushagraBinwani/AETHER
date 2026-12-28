@@ -95,6 +95,7 @@ class Viewer:
         self.lake_count = int(water.lake_id.max())
         self.river_count = np.count_nonzero(water.river)
         self.peak_flow = water.accumulation.max(where=~water.ocean, initial=0)
+        self.flow_unit = "cells" if self.config.climate.runoff_mode == "uniform" else "equiv."
         self.peak_depth = water.lake_depth.max()
         self.selected = None
         self.set_mode(self.mode)
@@ -237,7 +238,7 @@ class Viewer:
         colors, label = {
             ViewMode.ELEVATION: (ELEVATION_COLORS, "Elevation  0  →  1"),
             ViewMode.SLOPE: (SLOPE_COLORS, f"Slope  0  →  {self.peak_slope:.4f} per cell"),
-            ViewMode.FLOW: (FLOW_COLORS, f"Runoff  0  →  {self.peak_flow:,} cells · log"),
+            ViewMode.FLOW: (FLOW_COLORS, f"Runoff  0  →  {self.peak_flow:,.0f} {self.flow_unit} · log"),
             ViewMode.MOISTURE: (MOISTURE_COLORS, "Soil moisture  0  →  1"),
             ViewMode.LAKE_DEPTH: (LAKE_COLORS, f"Lake depth  0  →  {self.peak_depth:.3f}"),
         }[self.mode]
@@ -272,7 +273,7 @@ class Viewer:
         self.panel_text(f"Elevation {terrain.elevation[cell]:.3f}   Drainage {water.conditioned_elevation[cell]:.3f}", 354)
         moisture = "—" if water.ocean[cell] else f"{water.soil_moisture[cell]:.2f}"
         self.panel_text(f"Slope {terrain.slope[cell]:.4f}   Moisture {moisture}", 373)
-        self.panel_text(f"Runoff {water.accumulation[cell]:,}   Watershed {water.watershed[cell]}", 392)
+        self.panel_text(f"Runoff {water.accumulation[cell]:,.0f}   Watershed {water.watershed[cell]}", 392)
         depth = f"   ·   Depth {water.lake_depth[cell]:.3f}" if lake_id else ""
         self.panel_text(f"{destination}{depth}", 411, color=SECONDARY)
 

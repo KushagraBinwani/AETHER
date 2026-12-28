@@ -1,0 +1,18 @@
+# Environmental model
+
+World generation follows a one-way dependency chain. Geography produces elevation and slope. Ocean connectivity then supplies the coastline for climate normals. Hydrology uses those normals for optional weighted runoff. Choosing a different runoff model leaves the drainage graph and lake basins intact.
+
+## Climate normals
+
+| Field | Units | Approximation |
+| --- | --- | --- |
+| Latitude | −1 to +1 | Rows span a south pole, equator, and north pole. |
+| Temperature | °C | Latitude gradient, elevation lapse rate, and exponential maritime moderation. The lapse rate is in °C per normalized elevation above sea level. |
+| Sunlight | 0–1 relative | Latitude and a cloudiness proxy based on local precipitation. |
+| Wind | m/s east and south | Prevailing bearing measured clockwise from north toward the direction of travel. Exposure varies over ocean and raised terrain. |
+| Rainfall | mm/day | Baseline precipitation varies with latitude and maritime influence. Uphill wind enhances rain, and downwind loss plus descending air suppress it. |
+| Potential evaporation | mm/day | An index scaled to daily depth that rises with temperature and sunlight. |
+| Humidity, climate moisture | 0–1 | Humidity combines the local rainfall–evaporation balance with maritime influence. Climate moisture summarizes that balance on land. |
+| Maritime influence | 0–1 | Exponential decay with ocean distance measured as a fraction of the map dimensions. |
+
+Uniform runoff counts one unit per non-ocean cell. With `runoff_mode = "climate"`, local runoff is `max(rainfall − 0.55 × potential evaporation, 0) / 2`. Runoff is then in equivalents of 2 mm/day of effective precipitation per cell. The same topological pass accumulates either field with no flow through ocean cells. This approximation supplies long-term runoff, without lake-volume or atmospheric transport simulation.

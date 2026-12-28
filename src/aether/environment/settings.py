@@ -1,0 +1,38 @@
+"""Configuration for environmental fields and the simulation clock."""
+
+from dataclasses import dataclass
+from math import isfinite
+
+
+def in_range(name: str, value: float, low: float, high: float) -> None:
+    if type(value) not in (int, float) or not isfinite(value) or not low <= value <= high:
+        raise ValueError(f"{name} must be a finite number from {low} to {high}")
+
+
+@dataclass(frozen=True, slots=True)
+class ClimateConfig:
+    equatorial_temperature: float = 29.0
+    polar_temperature: float = -12.0
+    lapse_rate: float = 24.0
+    maritime_strength: float = 0.60
+    maritime_distance: float = 0.12
+    wind_direction: float = 75.0
+    wind_strength: float = 6.0
+    baseline_precipitation: float = 2.7
+    orographic_strength: float = 1.3
+    evaporation_rate: float = 3.4
+    runoff_mode: str = "uniform"
+
+    def __post_init__(self) -> None:
+        for name, low, high in (
+            ("equatorial_temperature", -80, 75), ("polar_temperature", -100, 60),
+            ("lapse_rate", 0, 80), ("maritime_strength", 0, 1),
+            ("maritime_distance", 0.001, 2), ("wind_direction", 0, 360),
+            ("wind_strength", 0, 100), ("baseline_precipitation", 0, 100),
+            ("orographic_strength", 0, 10), ("evaporation_rate", 0, 100),
+        ):
+            in_range(name, getattr(self, name), low, high)
+        if self.polar_temperature > self.equatorial_temperature:
+            raise ValueError("polar_temperature must not exceed equatorial_temperature")
+        if self.runoff_mode not in ("uniform", "climate"):
+            raise ValueError("runoff_mode must be 'uniform' or 'climate'")

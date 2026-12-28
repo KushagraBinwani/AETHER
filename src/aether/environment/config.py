@@ -5,6 +5,8 @@ from math import isfinite
 from pathlib import Path
 import tomllib
 
+from .settings import ClimateConfig
+
 
 @dataclass(frozen=True, slots=True)
 class HydrologyConfig:
@@ -38,6 +40,7 @@ class WorldConfig:
     lacunarity: float = 2.0
     island: bool = True
     hydrology: HydrologyConfig = field(default_factory=HydrologyConfig, kw_only=True)
+    climate: ClimateConfig = field(default_factory=ClimateConfig, kw_only=True)
 
     def __post_init__(self) -> None:
         for name, minimum in (("width", 2), ("height", 2), ("seed", 0), ("octaves", 1)):
@@ -65,4 +68,5 @@ class WorldConfig:
             values = tomllib.load(file)
         if not isinstance(values.get("world"), dict):
             raise ValueError("Configuration requires a [world] table")
-        return cls(**values["world"], hydrology=HydrologyConfig(**values.get("hydrology", {})))
+        return cls(**values["world"], hydrology=HydrologyConfig(**values.get("hydrology", {})),
+                   climate=ClimateConfig(**values.get("climate", {})))
