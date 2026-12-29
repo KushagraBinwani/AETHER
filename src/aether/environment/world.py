@@ -24,6 +24,7 @@ class World:
     biomes: NDArray[np.uint8]
     lakes: LakeModel
     space: Space
+    config: WorldConfig
 
 
 def generate_world(config: WorldConfig) -> World:
@@ -44,4 +45,4 @@ def generate_world(config: WorldConfig) -> World:
     hydrology = replace(hydrology, lake_id=lake_id, lake_depth=lake_depth, soil_moisture=moisture, river=river)
     soil = derive_soil(terrain, hydrology, climate, config.resources, cell_area)
     biomes = classify_biomes(terrain, hydrology, climate, soil, config.sea_level, config.biomes)
-    return World(terrain, hydrology, climate, soil, biomes, lakes, config.space)
+    return World(terrain, hydrology, climate, soil, biomes, lakes, config.space, config)
