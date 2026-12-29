@@ -11,6 +11,8 @@ from aether.environment.biomes import BIOME_NAMES
 from aether.environment.config import WorldConfig
 from aether.environment.simulation import Environment
 from aether.environment.world import generate_world
+from aether.environment.space import Space
+from aether.organisms.population import generate_population
 
 from .palette import (BIOME_COLORS, DYNAMIC_MODES, ENVIRONMENT_RAMPS, ELEVATION_COLORS,
                       FLOW_COLORS, LAKE_COLOR, LAKE_COLORS, MOISTURE_COLORS,
@@ -33,6 +35,8 @@ class Viewer:
     def __init__(self, screen: pygame.Surface, config: WorldConfig) -> None:
         self.screen = screen
         self.config = config
+        self.space = Space()
+        self.show_cells = True
         self.mode = ViewMode.TERRAIN
         self.group = "Geography"
         self.last_modes = {group: modes[0] for group, modes in LAYERS.items()}
@@ -109,6 +113,12 @@ class Viewer:
     def generate(self) -> None:
         self.world = generate_world(self.config)
         self.environment = Environment(self.world, self.config)
+        self.cells = generate_population(
+            ground=self.world.soil.ground,
+            space=self.space,
+            seed=self.config.seed,
+            count=500
+        )
         terrain, water = self.world.terrain, self.world.hydrology
         self.mean_elevation = terrain.elevation.mean()
         self.peak_slope = terrain.slope.max()
@@ -236,6 +246,8 @@ class Viewer:
                 self.set_mode(LAYERS[self.group][event.key - pygame.K_1])
             elif event.key == pygame.K_r:
                 self.regenerate()
+            elif event.key == pygame.K_c:
+                self.show_cells = not self.show_cells
             elif event.key == pygame.K_HOME:
                 self.reset_view()
             elif event.key == pygame.K_g:
@@ -300,6 +312,51 @@ class Viewer:
         self.text(value, rect.left + self.ui_px(9), rect.centery - self.body_font.get_height() // 2,
                   color=TEXT if active else SECONDARY)
 
+    def draw_cells(self, rect: pygame.Rect) -> None:
+
+        scale_x = rect.width / self.space.width
+        scale_y = rect.height / self.space.height
+
+        for cell in self.cells:
+
+            if not cell.is_alive:
+                continue
+
+            screen_x = int(rect.left + cell.x * scale_x)
+            screen_y = int(rect.top + cell.y * scale_y)
+
+            radius = max(
+                2,
+                round(cell.radius * min(scale_x, scale_y))
+            )
+
+            position = (screen_x, screen_y)
+
+            # Outer membrane
+            pygame.draw.circle(
+                self.screen,
+                (10, 40, 45),
+                position,
+                radius + 1
+            )
+
+            # Cell body
+            pygame.draw.circle(
+                self.screen,
+                (100, 255, 200),
+                position,
+                radius
+            )
+
+            # Internal structure
+            if radius >= 4:
+                pygame.draw.circle(
+                    self.screen,
+                    (20, 125, 110),
+                    position,
+                    radius // 2
+                )
+                
     def draw_map(self) -> None:
         pygame.draw.rect(self.screen, (10, 19, 26), self.map_area)
         rect = self.map_rect()
@@ -307,6 +364,10 @@ class Viewer:
         visible = rect.clip(self.map_area)
         if visible:
             self.blit_map(rect, visible)
+
+            if self.show_cells and self.mode is ViewMode.TERRAIN:
+                self.draw_cells(rect)
+        
         if self.mode is ViewMode.WIND:
             self.draw_wind(rect)
         if self.selected is not None:
