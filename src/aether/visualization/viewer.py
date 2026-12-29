@@ -12,6 +12,7 @@ from aether.environment.config import WorldConfig
 from aether.environment.simulation import Environment
 from aether.environment.world import generate_world
 from aether.organisms.population import generate_population
+from .dashboard import draw_population_dashboard
 
 from .palette import (BIOME_COLORS, DYNAMIC_MODES, ENVIRONMENT_RAMPS, ELEVATION_COLORS, LAKE_MODES,
                       FLOW_COLORS, LAKE_COLOR, LAKE_COLORS, MOISTURE_COLORS,
@@ -35,6 +36,8 @@ class Viewer:
         self.screen = screen
         self.config = config
         self.show_cells = True
+        self.dashboard_open = False
+        self.selected_cell = None
         self.mode = ViewMode.TERRAIN
         self.group = "Geography"
         self.last_modes = {group: modes[0] for group, modes in LAYERS.items()}
@@ -127,6 +130,7 @@ class Viewer:
         self.peak_flow = water.accumulation.max(where=~water.ocean, initial=0)
         self.flow_unit = "cells" if self.config.climate.runoff_mode == "uniform" else "equiv."
         self.selected = None
+        self.selected_cell = None
         self.tick_ms = 0.0
         self.set_mode(self.mode)
 
@@ -231,12 +235,53 @@ class Viewer:
         return rect
 
     def select(self, position: tuple[int, int]) -> None:
+        
         rect = self.map_rect()
         self.selected = None
         if self.map_area.collidepoint(position) and rect.collidepoint(position):
             x = (position[0] - rect.left) * self.config.width // rect.width
             y = (position[1] - rect.top) * self.config.height // rect.height
             self.selected = x, y
+
+    
+    def select_cell(self, position: tuple[int, int]) -> None:
+        """Select the nearest living organism under the mouse."""
+
+        rect = self.map_rect()
+        self.selected_cell = None
+
+        if not self.map_area.collidepoint(position) or not rect.collidepoint(position):
+            return
+
+        scale_x = rect.width / self.space.width
+        scale_y = rect.height / self.space.height
+
+        mouse_x, mouse_y = position
+        nearest_cell = None
+        nearest_distance = float("inf")
+
+        for cell in self.cells:
+            if not cell.is_alive:
+                continue
+
+            screen_x = rect.left + cell.x * scale_x
+            screen_y = rect.top + cell.y * scale_y
+
+            distance = pygame.Vector2(
+                mouse_x - screen_x,
+                mouse_y - screen_y
+            ).length()
+
+            hit_radius = max(
+                8,
+                cell.radius * min(scale_x, scale_y) + 5
+            )
+
+            if distance <= hit_radius and distance < nearest_distance:
+                nearest_cell = cell
+                nearest_distance = distance
+
+        self.selected_cell = nearest_cell
 
     def zoom_at(self, position: tuple[int, int], steps: int) -> None:
         previous_scale = self.map_scale()
@@ -264,6 +309,8 @@ class Viewer:
                 self.regenerate()
             elif event.key == pygame.K_c:
                 self.show_cells = not self.show_cells
+            elif event.key == pygame.K_d:
+                self.dashboard_open = not self.dashboard_open
             elif event.key == pygame.K_HOME:
                 self.reset_view()
             elif event.key == pygame.K_g:
@@ -285,6 +332,7 @@ class Viewer:
             if self.map_area.collidepoint(event.pos):
                 if event.button == 1:
                     self.select(event.pos)
+                    self.select_cell(event.pos)
                 elif event.button in (2, 3):
                     self.drag_button = event.button
             elif event.button == 1:
@@ -539,6 +587,65 @@ class Viewer:
         depth = f"   ·   Depth {self.environment.lake_depth[cell]:.3f}" if lake_id else ""
         self.panel_text(f"{destination}{depth}", 411, color=SECONDARY)
 
+
+    def draw_cell_inspector(self) -> None:
+        """Display the properties of the selected organism."""
+
+        cell = self.selected_cell
+
+        if cell is None:
+            return
+
+        width = min(self.ui_px(270), self.map_area.width - self.ui_px(20))
+        height = self.ui_px(285)
+
+        if width <= 0:
+            return
+
+        rect = pygame.Rect(
+            self.map_area.left + self.ui_px(10),
+            self.map_area.bottom - height - self.ui_px(10),
+            width,
+            height
+        )
+
+        pygame.draw.rect(
+            self.screen, PANEL, rect, border_radius=self.ui_px(8)
+        )
+        pygame.draw.rect(
+            self.screen, ACCENT, rect, self.ui_px(1),
+            border_radius=self.ui_px(8)
+        )
+
+        x = rect.left + self.ui_px(14)
+        y = rect.top + self.ui_px(12)
+        line = self.ui_px(23)
+
+        self.text(
+            f"CELL #{cell.cell_id}",
+            x, y, font=self.label_font, color=ACCENT
+        )
+
+        y += line + self.ui_px(5)
+
+        details = (
+            f"Generation: {cell.generation}",
+            f"Position: ({cell.x:.2f}, {cell.y:.2f})",
+            f"Age: {cell.age:.2f}",
+            f"Status: {'Alive' if cell.is_alive else 'Dead'}",
+            f"Health: {cell.health:.2f}",
+            f"Energy: {cell.energy:.2f}",
+            f"Hydration: {cell.hydration:.2f}",
+            f"Nutrients: {cell.nutrients:.2f}",
+            f"Biomass: {cell.biomass:.2f}",
+            f"Waste: {cell.waste:.2f}",
+        )
+
+        for detail in details:
+            self.text(detail, x, y, color=TEXT)
+            y += line
+
+
     def draw(self) -> None:
         px = self.ui_px
         self.screen.fill(BACKGROUND)
@@ -576,6 +683,9 @@ class Viewer:
         self.button(self.world_button, "G  Configure", True)
         if self.world_editor is not None:
             self.world_editor.draw(self)
+        self.draw_cell_inspector()
+        if self.dashboard_open:
+            draw_population_dashboard(self.screen, self.cells)
         pygame.display.flip()
 
     def draw_simulation(self) -> None:
