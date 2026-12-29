@@ -5,7 +5,7 @@ from math import isfinite
 
 
 def in_range(name: str, value: float, low: float, high: float) -> None:
-    if type(value) not in (int, float) or not isfinite(value) or not low <= value <= high:
+    if type(value) not in (int, float) or not low <= value <= high or not isfinite(value):
         raise ValueError(f"{name} must be a finite number from {low} to {high}")
 
 
