@@ -75,7 +75,8 @@ def _ramp(values: NDArray, stops: tuple[float, ...], colors: tuple[tuple[int, ..
 
 def map_pixels(world: World, sea_level: float, mode: ViewMode,
                environment: "Environment | None" = None) -> NDArray[np.uint8]:
-    terrain, water = world.terrain, world.hydrology
+    terrain = world.terrain
+    water = environment.surface_water() if environment and mode in (ViewMode.TERRAIN, ViewMode.WATER, ViewMode.LAKE_DEPTH) else world.hydrology
     elevation = terrain.elevation
     ocean = water.ocean
     lake = water.lake_id > 0

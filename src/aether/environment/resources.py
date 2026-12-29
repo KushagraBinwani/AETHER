@@ -75,10 +75,13 @@ def _diffuse(stock: NDArray, capacity: NDArray, rate: float, days: float) -> Non
 
 def update_resources(state: Resources, soil: Soil, freshwater: NDArray, config: ResourceConfig,
                      temperature: NDArray, sunlight: NDArray, rainfall: NDArray, evaporation: NDArray,
-                     days: float) -> None:
+                     days: float, *, submerged: NDArray | None = None) -> None:
     target = moisture_target(soil, freshwater, rainfall, evaporation)
     state.moisture += (target - state.moisture) * -expm1(-config.moisture_response * days)
     state.productivity = productivity(soil, state.moisture, temperature, sunlight)
+    if submerged is not None:
+        state.moisture[submerged] = 1.0
+        state.productivity[submerged] = 0.0
     if days == 0:
         return
     if config.regeneration_rate and sunlight.any():

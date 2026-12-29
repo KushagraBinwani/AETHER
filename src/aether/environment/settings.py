@@ -21,7 +21,7 @@ class ClimateConfig:
     baseline_precipitation: float = 2.7
     orographic_strength: float = 1.3
     evaporation_rate: float = 3.4
-    runoff_mode: str = "uniform"
+    runoff_mode: str = "climate"
 
     def __post_init__(self) -> None:
         for name, low, high in (

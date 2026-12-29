@@ -156,10 +156,13 @@ class Viewer:
             scaler = pygame.transform.smoothscale if mode is ViewMode.TERRAIN else pygame.transform.scale
             self.map_image = scaler(self.map_image, size)
             color = TERRAIN_RIVER_COLOR if mode is ViewMode.TERRAIN else RIVER_COLOR
-            draw_rivers(self.map_image, self.world.hydrology, self.world.hydrology.channel_threshold, detail, color)
+            water = self.environment.surface_water()
+            draw_rivers(self.map_image, water, water.channel_threshold, detail, color)
+        self.peak_depth = self.environment.lake_depth.max()
         self.scaled_map = self.map_image
         self.scale_key = None
         self.map_tick = self.environment.tick
+        self.map_lake_revision = self.environment.lake_revision
         self.refresh_delay = 0.16
 
     def select_group(self, group: str) -> None:
@@ -174,8 +177,19 @@ class Viewer:
         if steps:
             self.tick_ms = (perf_counter() - start) * 1000 / steps
         self.refresh_delay -= seconds
-        if self.mode in DYNAMIC_MODES and self.map_tick != self.environment.tick and self.refresh_delay <= 0:
+        field_changed = self.mode in DYNAMIC_MODES and self.map_tick != self.environment.tick
+        lakes_changed = self.map_lake_revision != self.environment.lake_revision
+        if lakes_changed:
+            water = self.environment.surface_water()
+            self.lake_share = (water.lake_id > 0).mean()
+            self.lake_count = int(np.unique(water.lake_id[water.lake_id > 0]).size)
+            self.river_count = np.count_nonzero(water.river)
+            self.peak_depth = water.lake_depth.max()
+        if self.refresh_delay <= 0 and (field_changed or (lakes_changed and self.mode in (
+                ViewMode.TERRAIN, ViewMode.WATER, ViewMode.LAKE_DEPTH))):
             self.refresh_map()
+        elif lakes_changed and self.mode not in (ViewMode.TERRAIN, ViewMode.WATER, ViewMode.LAKE_DEPTH):
+            self.map_lake_revision = self.environment.lake_revision
 
     def simulation_action(self, action: str) -> None:
         if action == "play":
@@ -502,13 +516,13 @@ class Viewer:
             self.panel_text(f"Nutrients {resources.nutrients[cell]:.1f} / {soil.capacity[cell]:.1f} units", 390)
             self.panel_text("Habitat potential from climate normals", 409, color=SECONDARY)
             return
-        lake_id = water.lake_id[cell]
+        lake_id = self.environment.lake_id[cell]
         if water.ocean[cell]:
             surface = "Ocean"
         elif lake_id:
             surface = f"Lake {lake_id}"
         else:
-            surface = "River" if water.river[cell] else "Land"
+            surface = "River" if water.channel[cell] else "Land"
         receiver = water.downstream[cell]
         destination = "Outlet"
         if receiver >= 0:
@@ -520,7 +534,7 @@ class Viewer:
         moisture = "—" if water.ocean[cell] else f"{resources.moisture[cell]:.2f}"
         self.panel_text(f"Slope {terrain.slope[cell]:.4f}   Moisture {moisture}", 373)
         self.panel_text(f"Runoff {water.accumulation[cell]:,.0f}   Watershed {water.watershed[cell]}", 392)
-        depth = f"   ·   Depth {water.lake_depth[cell]:.3f}" if lake_id else ""
+        depth = f"   ·   Depth {self.environment.lake_depth[cell]:.3f}" if lake_id else ""
         self.panel_text(f"{destination}{depth}", 411, color=SECONDARY)
 
     def draw(self) -> None:
