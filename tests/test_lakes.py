@@ -27,9 +27,10 @@ def test_basin_capacity_is_independent_of_available_water():
     assert not state.volume.any()
     assert not model.depths(state).any()
 
-    model.step(state, wet, dry, 0.5, model.depths(state))
-    assert 0 < state.volume[0] <= model.capacity[0]
-    assert model.depths(state).max() > 0
+    drizzle = np.where(hydro.lake_id > 0, 0.3, 0)
+    model.step(state, drizzle, dry, 0.5, model.depths(state))
+    assert 0 < state.volume[0] < model.capacity[0]
+    assert 0 < np.count_nonzero(model.depths(state)) < model.footprint.size
     model.step(state, wet, dry, 100, model.depths(state))
     np.testing.assert_allclose(state.volume, model.capacity)
     assert state.overflow[0] > 0

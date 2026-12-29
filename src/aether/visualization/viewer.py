@@ -13,7 +13,7 @@ from aether.environment.simulation import Environment
 from aether.environment.world import generate_world
 from aether.organisms.population import generate_population
 
-from .palette import (BIOME_COLORS, DYNAMIC_MODES, ENVIRONMENT_RAMPS, ELEVATION_COLORS,
+from .palette import (BIOME_COLORS, DYNAMIC_MODES, ENVIRONMENT_RAMPS, ELEVATION_COLORS, LAKE_MODES,
                       FLOW_COLORS, LAKE_COLOR, LAKE_COLORS, MOISTURE_COLORS,
                       OCEAN_COLOR, RIVER_COLOR, SLOPE_COLORS, TERRAIN_RIVER_COLOR, ViewMode, map_pixels, wind_scale)
 from .rivers import draw_rivers
@@ -122,12 +122,10 @@ class Viewer:
         self.mean_elevation = terrain.elevation.mean()
         self.peak_slope = terrain.slope.max()
         self.ocean_share = water.ocean.mean()
-        self.lake_share = (water.lake_id > 0).mean()
-        self.lake_count = int(np.unique(water.lake_id[water.lake_id > 0]).size)
-        self.river_count = np.count_nonzero(water.river)
+        self.water_summary_revision = -1
+        self.update_water_summary()
         self.peak_flow = water.accumulation.max(where=~water.ocean, initial=0)
         self.flow_unit = "cells" if self.config.climate.runoff_mode == "uniform" else "equiv."
-        self.peak_depth = water.lake_depth.max()
         self.selected = None
         self.tick_ms = 0.0
         self.set_mode(self.mode)
@@ -157,7 +155,6 @@ class Viewer:
             color = TERRAIN_RIVER_COLOR if mode is ViewMode.TERRAIN else RIVER_COLOR
             water = self.environment.surface_water()
             draw_rivers(self.map_image, water, water.channel_threshold, detail, color)
-        self.peak_depth = self.environment.lake_depth.max()
         self.scaled_map = self.map_image
         self.scale_key = None
         self.map_tick = self.environment.tick
@@ -168,6 +165,18 @@ class Viewer:
         self.group = group
         self.set_mode(self.last_modes[group])
 
+    def update_water_summary(self) -> None:
+        revision = self.environment.lake_revision
+        if revision == self.water_summary_revision:
+            return
+        water = self.environment.surface_water()
+        wet = water.lake_id > 0
+        self.lake_share = wet.mean()
+        self.lake_count = int(np.unique(water.lake_id[wet]).size)
+        self.river_count = np.count_nonzero(water.river)
+        self.peak_depth = water.lake_depth.max()
+        self.water_summary_revision = revision
+
     def advance(self, seconds: float) -> None:
         if self.world_editor is not None:
             return
@@ -177,18 +186,10 @@ class Viewer:
             self.tick_ms = (perf_counter() - start) * 1000 / steps
         self.refresh_delay -= seconds
         field_changed = self.mode in DYNAMIC_MODES and self.map_tick != self.environment.tick
-        lakes_changed = self.map_lake_revision != self.environment.lake_revision
-        if lakes_changed:
-            water = self.environment.surface_water()
-            self.lake_share = (water.lake_id > 0).mean()
-            self.lake_count = int(np.unique(water.lake_id[water.lake_id > 0]).size)
-            self.river_count = np.count_nonzero(water.river)
-            self.peak_depth = water.lake_depth.max()
-        if self.refresh_delay <= 0 and (field_changed or (lakes_changed and self.mode in (
-                ViewMode.TERRAIN, ViewMode.WATER, ViewMode.LAKE_DEPTH))):
+        lake_map_changed = self.mode in LAKE_MODES and self.map_lake_revision != self.environment.lake_revision
+        self.update_water_summary()
+        if self.refresh_delay <= 0 and (field_changed or lake_map_changed):
             self.refresh_map()
-        elif lakes_changed and self.mode not in (ViewMode.TERRAIN, ViewMode.WATER, ViewMode.LAKE_DEPTH):
-            self.map_lake_revision = self.environment.lake_revision
 
     def simulation_action(self, action: str) -> None:
         if action == "play":
@@ -198,7 +199,9 @@ class Viewer:
             start = perf_counter()
             self.environment.step()
             self.tick_ms = (perf_counter() - start) * 1000
-            if self.mode in DYNAMIC_MODES:
+            self.update_water_summary()
+            lake_map_changed = self.mode in LAKE_MODES and self.map_lake_revision != self.environment.lake_revision
+            if self.mode in DYNAMIC_MODES or lake_map_changed:
                 self.refresh_map()
         elif action == "slower":
             self.environment.speed = max(0.25, self.environment.speed / 2)

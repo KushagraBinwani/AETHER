@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 
 from .config import WorldConfig
-from .hydrology import freshwater_moisture
+from .hydrology import Hydrology, freshwater_moisture
 from .resources import initialize_resources, update_resources
 from .seasons import WeatherDrivers
 from .world import World
@@ -80,7 +80,7 @@ class Environment:
         self.freshwater = freshwater_moisture(self.world.terrain, water.ocean, wet,
                                              self.config.hydrology, self.spacing).astype(np.float32)
 
-    def surface_water(self):
+    def surface_water(self) -> Hydrology:
         """Current lake surface plus the exposed part of the fixed channel network."""
         water = self.world.hydrology
         return replace(water, lake_id=self.lake_id, lake_depth=self.lake_depth,

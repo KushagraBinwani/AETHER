@@ -61,6 +61,7 @@ ENVIRONMENT_RAMPS = {
 }
 DYNAMIC_MODES = {ViewMode.TEMPERATURE, ViewMode.RAINFALL, ViewMode.SUNLIGHT, ViewMode.HUMIDITY,
                  ViewMode.EVAPORATION, ViewMode.MOISTURE, ViewMode.NUTRIENTS, ViewMode.PRODUCTIVITY}
+LAKE_MODES = {ViewMode.TERRAIN, ViewMode.WATER, ViewMode.LAKE_DEPTH}
 
 
 def _scale(values: NDArray) -> NDArray:
@@ -76,7 +77,7 @@ def _ramp(values: NDArray, stops: tuple[float, ...], colors: tuple[tuple[int, ..
 def map_pixels(world: World, sea_level: float, mode: ViewMode,
                environment: "Environment | None" = None) -> NDArray[np.uint8]:
     terrain = world.terrain
-    water = environment.surface_water() if environment and mode in (ViewMode.TERRAIN, ViewMode.WATER, ViewMode.LAKE_DEPTH) else world.hydrology
+    water = environment.surface_water() if environment and mode in LAKE_MODES else world.hydrology
     elevation = terrain.elevation
     ocean = water.ocean
     lake = water.lake_id > 0

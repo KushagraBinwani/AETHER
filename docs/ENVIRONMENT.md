@@ -1,5 +1,7 @@
 # Environmental model
 
+For the current lake water balance, physical grid units, and configuration behavior, see [Environmental engine refinement](ENVIRONMENT_REFINEMENT.md). The benchmark results below describe the v0.2.0 implementation.
+
 World generation follows a one-way dependency chain. Geography produces elevation and slope. Ocean connectivity then supplies the coastline for climate normals. Hydrology uses those normals for optional weighted runoff. Choosing a different runoff model leaves the drainage graph and lake basins intact.
 
 ## Climate normals
