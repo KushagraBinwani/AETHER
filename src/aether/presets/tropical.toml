@@ -1,0 +1,16 @@
+[world]
+seed = 17
+sea_level = 0.56
+persistence = 0.59
+
+[climate]
+equatorial_temperature = 34.0
+polar_temperature = 22.0
+lapse_rate = 17.0
+baseline_precipitation = 5.0
+wind_direction = 85.0
+runoff_mode = "climate"
+
+[clock]
+daily_temperature = 3.0
+seasonal_temperature = 4.0

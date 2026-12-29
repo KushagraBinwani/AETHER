@@ -1,0 +1,5 @@
+[world]
+seed = 42
+
+[climate]
+runoff_mode = "climate"
