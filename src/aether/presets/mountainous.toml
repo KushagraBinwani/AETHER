@@ -1,0 +1,18 @@
+[world]
+seed = 91
+sea_level = 0.32
+island = false
+persistence = 0.60
+octaves = 7
+
+[climate]
+lapse_rate = 39.0
+wind_direction = 90.0
+wind_strength = 9.0
+orographic_strength = 1.9
+baseline_precipitation = 3.2
+runoff_mode = "climate"
+
+[biomes]
+alpine_height = 0.28
+alpine_temperature = 15.0

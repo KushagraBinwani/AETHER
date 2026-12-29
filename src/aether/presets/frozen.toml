@@ -1,0 +1,13 @@
+[world]
+seed = 73
+sea_level = 0.38
+
+[climate]
+equatorial_temperature = -6.0
+polar_temperature = -43.0
+lapse_rate = 20.0
+baseline_precipitation = 1.7
+runoff_mode = "climate"
+
+[clock]
+seasonal_temperature = 8.0

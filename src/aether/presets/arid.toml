@@ -1,0 +1,11 @@
+[world]
+seed = 321
+sea_level = 0.16
+island = false
+
+[climate]
+equatorial_temperature = 38.0
+polar_temperature = 22.0
+baseline_precipitation = 0.55
+evaporation_rate = 4.7
+runoff_mode = "climate"
