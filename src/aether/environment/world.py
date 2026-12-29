@@ -11,6 +11,7 @@ from .config import WorldConfig
 from .hydrology import Hydrology, calculate_hydrology, classify_ocean, freshwater_moisture
 from .lakes import LakeModel, build_lake_model
 from .resources import Soil, derive_soil
+from .space import Space
 from .terrain import Terrain, generate_terrain
 
 
@@ -22,6 +23,7 @@ class World:
     soil: Soil
     biomes: NDArray[np.uint8]
     lakes: LakeModel
+    space: Space
 
 
 def generate_world(config: WorldConfig) -> World:
@@ -29,15 +31,17 @@ def generate_world(config: WorldConfig) -> World:
     ocean = classify_ocean(terrain)
     climate = estimate_climate(terrain, ocean, config.sea_level, config.climate)
     runoff = climate_runoff(climate) if config.climate.runoff_mode == "climate" else None
-    cell_area = 512**2 / terrain.elevation.size
+    spacing = config.space.grid_spacing(terrain.elevation.shape)
+    cell_area = config.space.cell_area(terrain.elevation.shape)
     hydrology = calculate_hydrology(terrain, config.sea_level, config.hydrology,
-                                    cell_area=cell_area, ocean=ocean, runoff=runoff, estimate_moisture=False)
+                                    cell_area=cell_area, ocean=ocean, runoff=runoff, estimate_moisture=False,
+                                    spacing=spacing)
     lakes = build_lake_model(terrain.elevation, hydrology, config.hydrology, cell_area)
     initial = lakes.initialize(climate.rainfall, climate.evaporation)
     lake_id, lake_depth = lakes.maps(lakes.depths(initial))
     river = hydrology.channel & (lake_id == 0)
-    moisture = freshwater_moisture(terrain, ocean, (lake_id > 0) | river, config.hydrology)
+    moisture = freshwater_moisture(terrain, ocean, (lake_id > 0) | river, config.hydrology, spacing)
     hydrology = replace(hydrology, lake_id=lake_id, lake_depth=lake_depth, soil_moisture=moisture, river=river)
-    soil = derive_soil(terrain, hydrology, climate, config.resources)
+    soil = derive_soil(terrain, hydrology, climate, config.resources, cell_area)
     biomes = classify_biomes(terrain, hydrology, climate, soil, config.sea_level, config.biomes)
-    return World(terrain, hydrology, climate, soil, biomes, lakes)
+    return World(terrain, hydrology, climate, soil, biomes, lakes, config.space)

@@ -85,7 +85,7 @@ def _neighbors(dy: int, dx: int) -> tuple[tuple[slice, slice], tuple[slice, slic
     return (y, x), (other_y, other_x)
 
 
-def _drainage(surface: NDArray, ocean: NDArray, edge: NDArray) -> NDArray:
+def _drainage(surface: NDArray, ocean: NDArray, edge: NDArray, spacing: tuple[float, float]) -> NDArray:
     """Use the steepest downhill D8 step, then route flats toward their nearest exit."""
     height, width = surface.shape
     indices = np.arange(surface.size).reshape(surface.shape)
@@ -93,7 +93,7 @@ def _drainage(surface: NDArray, ocean: NDArray, edge: NDArray) -> NDArray:
     best = np.zeros_like(surface)
     for dy, dx in D8:
         source, target = _neighbors(dy, dx)
-        slope = (surface[source] - surface[target]) / hypot(dy, dx)
+        slope = (surface[source] - surface[target]) / hypot(dy * spacing[0], dx * spacing[1])
         steeper = (slope > best[source]) & ~ocean[source]
         best[source][steeper] = slope[steeper]
         downstream[source][steeper] = indices[target][steeper]
@@ -163,7 +163,8 @@ def classify_ocean(terrain: Terrain) -> NDArray[np.bool_]:
 
 def calculate_hydrology(terrain: Terrain, sea_level: float, config: HydrologyConfig, *,
                         cell_area: float = 1.0, ocean: NDArray | None = None,
-                        runoff: NDArray | None = None, estimate_moisture: bool = True) -> Hydrology:
+                        runoff: NDArray | None = None, estimate_moisture: bool = True,
+                        spacing: tuple[float, float] = (1.0, 1.0)) -> Hydrology:
     edge = _perimeter(terrain.elevation.shape)
     if ocean is None:
         ocean = classify_ocean(terrain)
@@ -175,7 +176,7 @@ def calculate_hydrology(terrain: Terrain, sea_level: float, config: HydrologyCon
         local_runoff = np.where(ocean, 0.0, runoff).astype(np.float64, copy=False)
     surface = np.where(ocean, sea_level, terrain.elevation)
     conditioned = _priority_flood(surface, edge | ocean)
-    downstream = _drainage(conditioned, ocean, edge)
+    downstream = _drainage(conditioned, ocean, edge, spacing)
     accumulation, watershed, order = _accumulate(downstream, local_runoff)
 
     depth = conditioned - terrain.elevation
@@ -194,7 +195,8 @@ def calculate_hydrology(terrain: Terrain, sea_level: float, config: HydrologyCon
     channel = ~ocean & (accumulation >= threshold)
     river = channel & ~wet
 
-    moisture = freshwater_moisture(terrain, ocean, wet | river, config) if estimate_moisture else np.zeros_like(depth)
+    moisture = (freshwater_moisture(terrain, ocean, wet | river, config, spacing)
+                if estimate_moisture else np.zeros_like(depth))
     return Hydrology(ocean, conditioned, downstream, accumulation, lake_id, lake_depth,
                      river, watershed, moisture, threshold, local_runoff, order, channel)
 

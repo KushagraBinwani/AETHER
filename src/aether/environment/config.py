@@ -6,6 +6,7 @@ from pathlib import Path
 import tomllib
 
 from .settings import BiomeConfig, ClimateConfig, ClockConfig, ResourceConfig
+from .space import Space
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +51,7 @@ class WorldConfig:
     resources: ResourceConfig = field(default_factory=ResourceConfig, kw_only=True)
     biomes: BiomeConfig = field(default_factory=BiomeConfig, kw_only=True)
     clock: ClockConfig = field(default_factory=ClockConfig, kw_only=True)
+    space: Space = field(default_factory=Space, kw_only=True)
 
     def __post_init__(self) -> None:
         for name, minimum in (("width", 2), ("height", 2), ("seed", 0), ("octaves", 1)):
@@ -84,4 +86,5 @@ class WorldConfig:
                    climate=ClimateConfig(**values.get("climate", {})),
                    resources=ResourceConfig(**values.get("resources", {})),
                    biomes=BiomeConfig(**values.get("biomes", {})),
-                   clock=ClockConfig(**values.get("clock", {})))
+                   clock=ClockConfig(**values.get("clock", {})),
+                   space=Space(**values.get("space", {})))

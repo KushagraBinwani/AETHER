@@ -11,7 +11,6 @@ from aether.environment.biomes import BIOME_NAMES
 from aether.environment.config import WorldConfig
 from aether.environment.simulation import Environment
 from aether.environment.world import generate_world
-from aether.environment.space import Space
 from aether.organisms.population import generate_population
 
 from .palette import (BIOME_COLORS, DYNAMIC_MODES, ENVIRONMENT_RAMPS, ELEVATION_COLORS,
@@ -35,7 +34,6 @@ class Viewer:
     def __init__(self, screen: pygame.Surface, config: WorldConfig) -> None:
         self.screen = screen
         self.config = config
-        self.space = Space()
         self.show_cells = True
         self.mode = ViewMode.TERRAIN
         self.group = "Geography"
@@ -112,6 +110,7 @@ class Viewer:
 
     def generate(self) -> None:
         self.world = generate_world(self.config)
+        self.space = self.world.space
         self.environment = Environment(self.world, self.config)
         self.cells = generate_population(
             ground=self.world.soil.ground,
@@ -124,7 +123,7 @@ class Viewer:
         self.peak_slope = terrain.slope.max()
         self.ocean_share = water.ocean.mean()
         self.lake_share = (water.lake_id > 0).mean()
-        self.lake_count = int(water.lake_id.max())
+        self.lake_count = int(np.unique(water.lake_id[water.lake_id > 0]).size)
         self.river_count = np.count_nonzero(water.river)
         self.peak_flow = water.accumulation.max(where=~water.ocean, initial=0)
         self.flow_unit = "cells" if self.config.climate.runoff_mode == "uniform" else "equiv."
@@ -216,14 +215,14 @@ class Viewer:
         self.world_editor = None
 
     def map_scale(self) -> float:
-        return self.zoom * min(self.map_area.width / self.config.width,
-                               self.map_area.height / self.config.height)
+        return self.zoom * min(self.map_area.width / self.space.width,
+                               self.map_area.height / self.space.height)
 
     def map_rect(self) -> pygame.Rect:
-        width, height = self.config.width, self.config.height
+        width, height = self.space.width, self.space.height
         scale = self.map_scale()
         rect = pygame.Rect(0, 0, max(1, round(width * scale)), max(1, round(height * scale)))
-        # Store the camera offset in terrain cells so it survives viewport changes.
+        # Store the camera offset in physical units so it survives viewport changes.
         center = pygame.Vector2(self.map_area.center) + self.pan * scale
         rect.center = (round(center.x), round(center.y))
         return rect
@@ -473,13 +472,13 @@ class Viewer:
                 ViewMode.HUMIDITY: "Estimated humidity  0  →  1",
                 ViewMode.EVAPORATION: f"0  →  {stops[-1]}+ mm/day · potential",
                 ViewMode.FERTILITY: "Soil fertility  0  →  1",
-                ViewMode.NUTRIENTS: f"0  →  {self.config.resources.carrying_capacity:g} nutrient units",
+                ViewMode.NUTRIENTS: f"0  →  {self.config.resources.carrying_capacity:g} units/SU²",
                 ViewMode.PRODUCTIVITY: "Relative productivity  0  →  1",
             }[self.mode]
         else:
             colors, label = {
                 ViewMode.ELEVATION: (ELEVATION_COLORS, "Elevation  0  →  1"),
-                ViewMode.SLOPE: (SLOPE_COLORS, f"Slope  0  →  {self.peak_slope:.4f} per cell"),
+                ViewMode.SLOPE: (SLOPE_COLORS, f"Slope  0  →  {self.peak_slope:.4f} per SU"),
                 ViewMode.FLOW: (FLOW_COLORS, f"Runoff  0  →  {self.peak_flow:,.0f} {self.flow_unit} · log"),
                 ViewMode.MOISTURE: (MOISTURE_COLORS, "Estimated soil moisture  0  →  1"),
                 ViewMode.LAKE_DEPTH: (LAKE_COLORS, f"Normalized depth  0  →  {self.peak_depth:.3f}"),

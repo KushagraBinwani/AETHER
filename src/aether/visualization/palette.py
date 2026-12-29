@@ -149,7 +149,9 @@ def _environment_pixels(world: World, mode: ViewMode, environment: "Environment 
         field = world.soil.fertility
     elif mode is ViewMode.NUTRIENTS:
         if environment:
-            field = environment.resources.nutrients / max(environment.config.resources.carrying_capacity, 1e-9)
+            cell_area = world.space.cell_area(world.terrain.elevation.shape)
+            density = environment.config.resources.carrying_capacity
+            field = environment.resources.nutrients / ((density or 1) * cell_area)
         else:
             field = 0.35 * _scale(world.soil.capacity)
     elif mode is ViewMode.PRODUCTIVITY:

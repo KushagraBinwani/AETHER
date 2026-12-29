@@ -8,6 +8,10 @@ persistence = 0.5
 lacunarity = 2.0
 island = true
 
+[space]
+width = 512.0
+height = 512.0
+
 [hydrology]
 river_threshold = 220
 scale_river_threshold = true
@@ -34,7 +38,7 @@ runoff_mode = "climate"
 carrying_capacity = 100.0
 initial_stock = 0.35
 regeneration_rate = 0.45
-diffusion_rate = 0.14
+diffusion_rate = 0.035
 moisture_response = 0.75
 
 [biomes]

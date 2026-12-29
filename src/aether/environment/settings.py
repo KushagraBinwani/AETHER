@@ -43,7 +43,7 @@ class ResourceConfig:
     carrying_capacity: float = 100.0
     initial_stock: float = 0.35
     regeneration_rate: float = 0.45
-    diffusion_rate: float = 0.14
+    diffusion_rate: float = 0.035
     moisture_response: float = 0.75
 
     def __post_init__(self) -> None:

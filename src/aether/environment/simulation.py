@@ -15,6 +15,7 @@ class Environment:
     def __init__(self, world: World, config: WorldConfig) -> None:
         self.world = world
         self.config = config
+        self.spacing = world.space.grid_spacing(world.terrain.elevation.shape)
         self.tick = 0
         self.paused = True
         self.speed = config.clock.initial_speed
@@ -76,7 +77,8 @@ class Environment:
         water = self.world.hydrology
         wet = water.channel.copy()
         wet.flat[self.world.lakes.footprint[self.moisture_lake_mask]] = True
-        self.freshwater = freshwater_moisture(self.world.terrain, water.ocean, wet, self.config.hydrology).astype(np.float32)
+        self.freshwater = freshwater_moisture(self.world.terrain, water.ocean, wet,
+                                             self.config.hydrology, self.spacing).astype(np.float32)
 
     def surface_water(self):
         """Current lake surface plus the exposed part of the fixed channel network."""
@@ -88,7 +90,8 @@ class Environment:
         weather = self.weather
         update_resources(self.resources, self.world.soil, self.freshwater,
                          self.config.resources, weather.temperature, weather.sunlight,
-                         weather.rainfall, weather.evaporation, duration, submerged=self.lake_id > 0)
+                         weather.rainfall, weather.evaporation, duration, submerged=self.lake_id > 0,
+                         spacing=self.spacing)
 
     def advance(self, real_seconds: float) -> int:
         if self.paused:
