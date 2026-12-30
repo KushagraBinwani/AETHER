@@ -1,6 +1,7 @@
 """Pigmentation and shared organism rendering at map and observation scales."""
 
 from colorsys import hsv_to_rgb
+from collections import OrderedDict
 from functools import lru_cache
 from math import cos, pi, sin
 
@@ -9,7 +10,15 @@ from pygame import gfxdraw
 
 from aether.organisms.cell import ProtoCell
 
+from .large_cells import draw_large_cell, draw_large_outline
 from .theme import TEXT
+
+
+MAX_SPRITE_SIDE = 768
+MAX_SPRITE_RADIUS = 256
+SPRITE_CACHE_BYTES = 32 * 1024**2
+_sprites = OrderedDict()
+_sprite_bytes = _sprite_hits = _sprite_misses = 0
 
 
 @lru_cache(maxsize=16384)
@@ -27,8 +36,7 @@ def _tint(colour: tuple[int, int, int], white: float) -> tuple[int, int, int]:
     return tuple(round(channel + (255 - channel) * white) for channel in colour)
 
 
-@lru_cache(maxsize=16384)
-def tiny_sprite(radius: int, colour: tuple[int, int, int]) -> pygame.Surface:
+def _tiny_sprite(radius: int, colour: tuple[int, int, int]) -> pygame.Surface:
     center = radius + 1
     sprite = pygame.Surface((center * 2 + 1,) * 2, pygame.SRCALPHA)
     pygame.draw.circle(sprite, (11, 25, 30), (center, center), center)
@@ -37,23 +45,43 @@ def tiny_sprite(radius: int, colour: tuple[int, int, int]) -> pygame.Surface:
     return sprite
 
 
-@lru_cache(maxsize=1024)
-def _medium_sprite(radius: int, colour: tuple[int, int, int]) -> pygame.Surface:
-    return _anatomy(radius, colour, high=False)
+def sprite_cache_info() -> tuple[int, int, int]:
+    """Return calls served, misses and retained RGBA pixel bytes."""
+    return _sprite_hits, _sprite_misses, _sprite_bytes
 
 
-@lru_cache(maxsize=256)
-def _large_map_sprite(radius: int, colour: tuple[int, int, int]) -> pygame.Surface:
-    return _anatomy(radius, colour, high=False)
+def sprite_for(radius: int, colour: tuple[int, int, int], high: bool = False) -> pygame.Surface | None:
+    if radius > MAX_SPRITE_RADIUS:
+        return None
+    global _sprite_bytes, _sprite_hits, _sprite_misses
+    key = radius, colour, high
+    sprite = _sprites.get(key)
+    if sprite is not None:
+        _sprite_hits += 1
+        _sprites.move_to_end(key)
+        return sprite
+    _sprite_misses += 1
+    sprite = _tiny_sprite(radius, colour) if not high and radius < 5 else _anatomy(radius, colour, high=high)
+    size = sprite.get_pitch() * sprite.get_height()
+    while _sprites and (_sprite_bytes + size > SPRITE_CACHE_BYTES or len(_sprites) >= 16384):
+        _, old = _sprites.popitem(last=False)
+        _sprite_bytes -= old.get_pitch() * old.get_height()
+    _sprites[key] = sprite
+    _sprite_bytes += size
+    return sprite
 
 
-@lru_cache(maxsize=12)
-def _observation_sprite(radius: int, colour: tuple[int, int, int]) -> pygame.Surface:
-    return _anatomy(radius, colour, high=True)
+def sprite_blit(sprite: pygame.Surface, position: tuple[int, int]) -> tuple[pygame.Surface, tuple[int, int]]:
+    offset = sprite.get_width() // 2
+    return sprite, (position[0] - offset, position[1] - offset)
 
 
 def _anatomy(radius: int, colour: tuple[int, int, int], *, high: bool) -> pygame.Surface:
+    if radius > MAX_SPRITE_RADIUS:
+        raise ValueError("Oversized bodies must use viewport tiles")
     scale = 3 if high else 2
+    while 2 * (round(1.20 * radius * scale) + scale) + 1 > MAX_SPRITE_SIDE:
+        scale -= 1
     r = radius * scale
     center = round(1.20 * r) + scale
     surface = pygame.Surface((2 * center + 1,) * 2, pygame.SRCALPHA)
@@ -78,7 +106,7 @@ def _anatomy(radius: int, colour: tuple[int, int, int], *, high: bool) -> pygame
         pygame.draw.circle(surface, (*(round(c * 0.50) for c in colour), 230),
                            (center + r // 8, center + r // 10), max(scale, r // 3))
     size = 2 * (center // scale) + 1
-    return pygame.transform.smoothscale(surface, (size, size))
+    return surface if scale == 1 else pygame.transform.smoothscale(surface, (size, size))
 
 
 def _dot(screen: pygame.Surface, position: tuple[int, int], radius: int, colour: tuple[int, int, int]) -> None:
@@ -86,13 +114,19 @@ def _dot(screen: pygame.Surface, position: tuple[int, int], radius: int, colour:
     gfxdraw.aacircle(screen, *position, radius, colour)
 
 
-def _internal_details(screen: pygame.Surface, cell: ProtoCell, position: tuple[int, int], radius: int,
-                      colour: tuple[int, int, int], phase: float) -> None:
+def _core_geometry(cell: ProtoCell, position: tuple[int, int], radius: int) -> tuple[tuple[int, int], int, float]:
     x, y = position
     identity = (cell.cell_id * 0.61803398875 + cell.genome.pigment_hue) % 1
     angle = cell.orientation + 2 * pi * identity
     core = (x + round(radius * 0.16 * cos(angle)), y + round(radius * 0.16 * sin(angle)))
     core_radius = max(2, round(radius * (0.31 + 0.035 * cell.genome.pigment_saturation)))
+    return core, core_radius, angle
+
+
+def _internal_details(screen: pygame.Surface, cell: ProtoCell, position: tuple[int, int], radius: int,
+                      colour: tuple[int, int, int], phase: float) -> None:
+    x, y = position
+    core, core_radius, angle = _core_geometry(cell, position, radius)
     _dot(screen, core, core_radius, _tint(colour, 0.22))
     _dot(screen, core, max(1, core_radius - max(1, radius // 32)), tuple(round(c * 0.44) for c in colour))
     _dot(screen, (core[0] - core_radius // 5, core[1] - core_radius // 6), max(1, core_radius // 3), _tint(colour, 0.10))
@@ -121,21 +155,24 @@ def _internal_details(screen: pygame.Surface, cell: ProtoCell, position: tuple[i
 
 def draw_organism(screen: pygame.Surface, cell: ProtoCell, position: tuple[int, int], radius: int,
                   selected: bool = False, *, detail: bool = False, phase: float = 0.0,
-                  colour: tuple[int, int, int] | None = None) -> None:
+                  colour: tuple[int, int, int] | None = None, sprite: pygame.Surface | None = None) -> None:
     """Render the live cell without updating simulation state or drawing random numbers."""
     colour = colour if colour is not None else cell_colour(cell)
     high = detail or radius >= 72
-    if not high and radius < 5:
-        screen.blit(tiny_sprite(radius, colour), (position[0] - radius - 1, position[1] - radius - 1))
-        if selected:
-            draw_selection(screen, position, radius)
-        return
-    if high:
-        sprite = _observation_sprite(radius, colour)
+    if radius > MAX_SPRITE_RADIUS:
+        core, core_radius, _ = _core_geometry(cell, position, radius)
+        draw_large_cell(screen, position, radius, colour, core, core_radius)
     else:
-        sprite = (_medium_sprite if radius <= 24 else _large_map_sprite)(radius, colour)
-    center = sprite.get_width() // 2
-    screen.blit(sprite, (position[0] - center, position[1] - center))
+        if sprite is None:
+            sprite = sprite_for(radius, colour, high)
+        screen.blit(*sprite_blit(sprite, position))
+        _draw_details(screen, cell, position, radius, colour, phase, high)
+    if selected:
+        draw_selection(screen, position, radius)
+
+
+def _draw_details(screen: pygame.Surface, cell: ProtoCell, position: tuple[int, int], radius: int,
+                  colour: tuple[int, int, int], phase: float, high: bool) -> None:
     if high:
         _internal_details(screen, cell, position, radius, colour, phase)
     elif radius >= 12:
@@ -145,9 +182,10 @@ def draw_organism(screen: pygame.Surface, cell: ProtoCell, position: tuple[int, 
             bearing = drift + index * 2.399963
             spot = (position[0] + round(radius * 0.52 * cos(bearing)), position[1] + round(radius * 0.52 * sin(bearing)))
             pygame.draw.circle(screen, bright, spot, max(1, radius // 15))
-    if selected:
-        draw_selection(screen, position, radius)
 
 
 def draw_selection(screen: pygame.Surface, position: tuple[int, int], radius: int) -> None:
-    gfxdraw.aacircle(screen, *position, radius + 4, TEXT)
+    if radius > MAX_SPRITE_RADIUS:
+        draw_large_outline(screen, position, radius + 4, TEXT)
+    else:
+        gfxdraw.aacircle(screen, *position, radius + 4, TEXT)

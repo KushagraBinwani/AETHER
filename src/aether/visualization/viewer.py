@@ -16,6 +16,7 @@ from aether.organisms.population import generate_population
 
 from .cell_colours import COLOUR_MODES, RAMP, build_colour_scale
 from .cell_inspector import CellInspector
+from .cell_layer import CellLayer
 from .cell_projection import CellProjection
 from .dashboard import PopulationDashboard
 from .palette import (BIOME_COLORS, DYNAMIC_MODES, ENVIRONMENT_RAMPS, ELEVATION_COLORS, LAKE_MODES,
@@ -23,8 +24,9 @@ from .palette import (BIOME_COLORS, DYNAMIC_MODES, ENVIRONMENT_RAMPS, ELEVATION_
                       OCEAN_COLOR, RIVER_COLOR, SLOPE_COLORS, TERRAIN_RIVER_COLOR, ViewMode, map_pixels, wind_scale)
 from .rivers import draw_projected_rivers, draw_rivers, river_segments
 from .theme import ACCENT, BACKGROUND, BORDER, PANEL, SECONDARY, TEXT
+from .ui_text import fit_line
 from .world_editor import WorldEditor
-from .organisms import cell_colour, draw_organism, draw_selection, tiny_sprite
+from .organisms import cell_colour
 
 
 WINDOW_SIZE = (1080, 700)
@@ -48,11 +50,13 @@ class Viewer:
         self.microscope_open = False
         self.inspector = CellInspector()
         self.population_revision = 0
+        self.cell_layer = CellLayer()
         self.colour_mode = 0
         self._colour_key = None
         self._colour_scale = None
         self._scrim = None
         self.selected_cell = None
+        self._selection_key = None
         self.mode = ViewMode.TERRAIN
         self.group = "Geography"
         self.last_modes = {group: modes[0] for group, modes in LAYERS.items()}
@@ -64,6 +68,7 @@ class Viewer:
         self.windowed_size = screen.get_size()
         self.layout_size = None
         self.font_sizes = None
+        self._ui_fonts = {}
         self.update_layout()
         self.drag_button = None
         self.reset_view()
@@ -100,11 +105,17 @@ class Viewer:
         self.world_button = self.regenerate_button.move(button_width + px(7), 0)
         font_sizes = tuple(max(1, px(size)) for size in (30, 15, 17))
         if font_sizes != self.font_sizes:
-            self.title_font = pygame.font.SysFont("segoeui", font_sizes[0], bold=True)
-            self.label_font = pygame.font.SysFont("segoeui", font_sizes[1], bold=True)
-            self.body_font = pygame.font.SysFont("segoeui", font_sizes[2])
-            self.heading_font = pygame.font.SysFont("segoeui", max(1, px(22)), bold=True)
+            self.title_font = self.ui_font(font_sizes[0], True)
+            self.label_font = self.ui_font(font_sizes[1], True)
+            self.body_font = self.ui_font(font_sizes[2], False)
+            self.heading_font = self.ui_font(max(1, px(22)), True)
             self.font_sizes = font_sizes
+
+    def ui_font(self, size: int, bold: bool) -> pygame.font.Font:
+        key = size, bold
+        if key not in self._ui_fonts:
+            self._ui_fonts[key] = pygame.font.SysFont("segoeui,dejavusans,arial", size, bold=bold)
+        return self._ui_fonts[key]
 
     @property
     def cells(self) -> list[ProtoCell]:
@@ -119,12 +130,12 @@ class Viewer:
         self.notify_population_changed()
 
     def notify_population_changed(self) -> None:
-        """Invalidate read-only population summaries after external in-place changes."""
+        """Publish a mutation batch before the next render, including while paused."""
         self.population_revision += 1
 
     @property
-    def population_key(self) -> tuple[int, int, int]:
-        return self.population_revision, self.environment.tick, len(self.cells)
+    def population_key(self) -> tuple[int, int, int, int]:
+        return self.population_revision, id(self.environment), self.environment.tick, len(self.cells)
 
     @property
     def cell_phase(self) -> float:
@@ -147,8 +158,13 @@ class Viewer:
             self.selected = None
 
     def validate_selection(self) -> None:
-        if self.selected_cell is not None and (not self.show_cells or
-                not any(cell is self.selected_cell for cell in self.cells)):
+        if self.selected_cell is None:
+            return
+        key = self.population_key, id(self.selected_cell), self.show_cells
+        if key == self._selection_key:
+            return
+        self._selection_key = key
+        if not self.show_cells or not any(cell is self.selected_cell for cell in self.cells):
             self.selected_cell = None
             self.selected = None
             self.microscope_open = False
@@ -445,47 +461,40 @@ class Viewer:
         self.panel_text(value, y, font=self.label_font, color=ACCENT)
 
     def panel_text(self, value: str, y: int, *, font=None, color=TEXT) -> None:
-        self.text(value, self.panel_x, self.panel_area.top + self.ui_px(y), font=font, color=color)
+        self.panel_slot_text(value, self.panel_x, self.panel_area.top + self.ui_px(y), font=font, color=color)
+
+    def panel_slot_text(self, value: str, x: int, y: int, *, width: int | None = None, font=None, color=TEXT) -> None:
+        available = self.panel_area.right - self.ui_px(18) - x
+        region = pygame.Rect(x, y, available if width is None else min(width, available),
+                             min(self.ui_px(18), self.panel_area.bottom - y))
+        self.bounded_text(value, region, font=font, color=color)
+
+    def bounded_text(self, value: str, region: pygame.Rect, *, font=None, color=TEXT, center_y=False) -> None:
+        font = font or self.body_font
+        bold = font is self.label_font
+        size = self.font_sizes[1 if bold else 2]
+        value, fitted = fit_line(value, font, lambda smaller: self.ui_font(smaller, bold),
+                                 size, region.width, region.height)
+        if value:
+            y = region.centery - fitted.size(value)[1] // 2 if center_y else region.top
+            self.text(value, region.left, y, font=fitted, color=color)
 
     def button(self, rect: pygame.Rect, value: str, active: bool) -> None:
         pygame.draw.rect(self.screen, (48, 73, 65) if active else BACKGROUND, rect, border_radius=4)
         pygame.draw.rect(self.screen, ACCENT if active else BORDER, rect, 1, border_radius=4)
-        self.text(value, rect.left + self.ui_px(9), rect.centery - self.body_font.get_height() // 2,
-                  color=TEXT if active else SECONDARY)
+        self.bounded_text(value, rect.inflate(-self.ui_px(12), -self.ui_px(2)),
+                          color=TEXT if active else SECONDARY, center_y=True)
 
     def draw_cells(self, rect: pygame.Rect) -> None:
         projection = self.cell_projection(rect)
-        left, top, right, bottom = self.map_area.left, self.map_area.top, self.map_area.right, self.map_area.bottom
-        phase = self.cell_phase
         key = (*self.population_key, self.colour_mode, self.dashboard.gene)
         if self._colour_key != key:
             self._colour_key = key
             self._colour_scale = build_colour_scale(self.cells, COLOUR_MODES[self.colour_mode], self.dashboard.gene)
-        colour_scale = self._colour_scale
-        outline = None
-        tiny_cells = []
-        for cell in self.cells:
-            if not cell.is_alive:
-                continue
-            x, y = projection.center(cell)
-            radius = projection.radius(cell)
-            margin = radius * 1.21 + 4
-            if x < left - margin or x >= right + margin or y < top - margin or y >= bottom + margin:
-                continue
-            colour = colour_scale.colour(cell) if colour_scale else cell_colour(cell)
-            if radius < 5:
-                tiny_cells.append((tiny_sprite(radius, colour), (x - radius - 1, y - radius - 1)))
-            else:
-                if tiny_cells:
-                    self.screen.blits(tiny_cells, doreturn=False)
-                    tiny_cells.clear()
-                draw_organism(self.screen, cell, (x, y), radius, phase=phase, colour=colour)
-            if cell is self.selected_cell:
-                outline = (x, y), radius
-        if tiny_cells:
-            self.screen.blits(tiny_cells, doreturn=False)
-        if outline is not None:
-            draw_selection(self.screen, *outline)
+        scene = key, tuple(rect), tuple(self.map_area), self.space, projection.minimum
+        colour_for = self._colour_scale.colour if self._colour_scale else cell_colour
+        self.cell_layer.prepare(scene, self.cells, projection, self.map_area, colour_for)
+        self.cell_layer.draw(self.screen, self.cell_phase, self.selected_cell, projection, self.map_area)
 
     def draw_map(self) -> None:
         pygame.draw.rect(self.screen, (10, 19, 26), self.map_area)
@@ -568,7 +577,7 @@ class Viewer:
                 x = self.panel_x + self.ui_px(i * 94)
                 pygame.draw.rect(self.screen, color, (x, y + self.ui_px(5), self.ui_px(12), self.ui_px(12)),
                                  border_radius=2)
-                self.text(label, x + self.ui_px(18), y, color=SECONDARY)
+                self.panel_slot_text(label, x + self.ui_px(18), y, width=self.ui_px(74), color=SECONDARY)
             return
         if self.mode is ViewMode.WATERSHED:
             self.panel_text("Colors identify shared drainage outlets", 184, color=SECONDARY)
@@ -581,7 +590,7 @@ class Viewer:
                 top = y + self.ui_px((index // 3) * 23)
                 pygame.draw.rect(self.screen, color, (x, top + self.ui_px(4), self.ui_px(10), self.ui_px(10)),
                                  border_radius=2)
-                self.text(name, x + self.ui_px(14), top, color=SECONDARY)
+                self.panel_slot_text(name, x + self.ui_px(14), top, width=self.ui_px(78), color=SECONDARY)
             return
 
         if self.mode in ENVIRONMENT_RAMPS:
@@ -727,7 +736,8 @@ class Viewer:
         self.button(self.sim_buttons["play"], "Play" if sim.paused else "Pause", not sim.paused)
         self.button(self.sim_buttons["step"], "Step", False)
         self.button(self.sim_buttons["slower"], "−", False)
-        self.text(f"{sim.speed:g}×", self.panel_x + self.ui_px(210), self.panel_area.top + self.ui_px(482))
+        self.panel_slot_text(f"{sim.speed:g}×", self.panel_x + self.ui_px(210),
+                             self.panel_area.top + self.ui_px(482), width=self.ui_px(36))
         self.button(self.sim_buttons["faster"], "+", False)
         self.panel_text(f"{self.frame_rate:.0f} FPS   ·   {self.tick_ms:.1f} ms/tick   ·   Tick {sim.tick:,}", 508, color=SECONDARY)
         self.panel_text("Wheel zoom · Right drag pan · F11 full", 529, color=SECONDARY)

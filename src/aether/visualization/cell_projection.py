@@ -28,7 +28,7 @@ class CellProjection:
         best = (float("inf"), float("inf"))
         left, sx = self.rect.left, self.sx
         for cell in cells:
-            if cell.health <= 0:
+            if not cell.is_alive:
                 continue
             radius = self.radius(cell) + 2
             if abs(left + cell.x * sx - x) > radius + 0.5:
