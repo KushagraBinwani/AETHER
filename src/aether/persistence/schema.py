@@ -25,7 +25,7 @@ RNG_TYPES = {cls.__name__: cls for cls in (np.random.PCG64, np.random.PCG64DXSM,
 CELL_FIELDS = tuple(
     field.name
     for field in fields(ProtoCell)
-    if field.name != "genome"
+    if field.name not in ("genome", "activity")
 )
 
 GENOME_FIELDS = frozenset(

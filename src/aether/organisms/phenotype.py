@@ -71,6 +71,14 @@ class Phenotype:
     # Physiological tolerance
     waste_tolerance: float
 
+    # Multipliers on configurable ancestral rates
+    metabolism: float
+    uptake_efficiency: float
+    energy_efficiency: float
+    repair_efficiency: float
+    speed_factor: float
+    travel_cost_factor: float
+
     @property
     def surface_to_volume_ratio(self) -> float:
         return self.surface_area / self.volume
@@ -107,7 +115,7 @@ def express_genome(genome: Genome) -> Phenotype:
         volume / REFERENCE_VOLUME
     )
 
-        # Genetic storage preferences.
+    # Genetic storage preferences.
     energy_weight = (
         REFERENCE_ENERGY_FRACTION
         * 2.0 ** (2.0 * (genome.energy_storage - 0.5))
@@ -212,4 +220,10 @@ def express_genome(genome: Genome) -> Phenotype:
         exchange_potential=exchange_potential,
 
         waste_tolerance=waste_tolerance,
+        metabolism=0.5 + genome.metabolic_rate,
+        uptake_efficiency=0.5 + genome.nutrient_efficiency,
+        energy_efficiency=0.5 + genome.energy_efficiency,
+        repair_efficiency=0.5 + genome.repair_efficiency,
+        speed_factor=(0.5 + genome.movement_speed) / natural_diameter ** 0.5,
+        travel_cost_factor=natural_biomass / (0.5 + genome.movement_efficiency),
     )

@@ -67,3 +67,53 @@ daily_temperature = 5.0
 seasonal_temperature = 13.0
 seasonal_sunlight = 0.4
 seasonal_rainfall = 0.32
+
+# Genesis rates use simulated hours. See docs/METABOLISM.md.
+[genetics]
+diversity = 1.0
+
+[biology]
+enabled = true
+initial_population = 500
+max_step_hours = 1.0
+
+[physiology]
+energy_threshold = 0.12
+hydration_threshold = 0.18
+starvation_damage = 2.0
+dehydration_damage = 3.0
+toxicity_damage = 2.0
+thermal_damage = 1.25
+optimum_min = -5.0
+optimum_max = 35.0
+tolerance_min = 6.0
+tolerance_max = 24.0
+thermal_span = 20.0
+
+[metabolism]
+nutrient_uptake = 0.48
+water_uptake = 2.4
+water_loss = 1.15
+conversion_rate = 0.38
+energy_yield = 5.0
+waste_yield = 1.25
+maintenance = 1.15
+repair_rate = 0.25
+repair_cost = 1.5
+repair_threshold = 0.4
+
+[excretion]
+passive_coefficient = 0.025
+activation_threshold = 0.65
+active_rate = 0.6
+energy_cost = 0.65
+activation_cost = 0.05
+
+[movement]
+max_speed = 0.82
+turn_rate = 1.15
+cost_per_su = 0.72
+slope_resistance = 14.0
+rest_probability = 0.22
+event_hours = 5.0
+turn_fraction = 0.35
