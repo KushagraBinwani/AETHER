@@ -1,6 +1,8 @@
 # AETHER
 
-AETHER is an Earth-inspired, configurable artificial-life sandbox. Genesis adds seeded terrestrial ProtoCells to a world with terrain, rivers, climate, soils, potential habitats, and seasonal lake storage.
+AETHER is an Earth-inspired, configurable artificial-life sandbox. Genesis seeds terrestrial ProtoCells in a world with terrain, rivers, climate, soils, potential habitats and seasonal lake storage. Press **Space** to start. Cells compete for nutrients, convert them to energy, exchange water and waste, explore terrain, pay for movement and repair, and can die. Dead cells are retained. There is no reproduction or resource-seeking intelligence.
+
+Start with the [Genesis biology learning guide](docs/GENESIS_BIOLOGY_LEARNING_GUIDE.md). The [measurements and manual checklist](docs/GENESIS_BIOLOGY_PROGRESS.md) cover survival, accounting, performance and limitations.
 
 ## Launch on Windows PowerShell
 
@@ -25,7 +27,9 @@ Use `--seed 12345` alongside `--config` to reopen a world with that seed and the
 | `Space`, `.`, `-` / `=` | Pause or resume, advance a single tick, or halve or double simulation speed |
 | Left-click the map | Inspect coordinates, surface type, original and conditioned elevation, slope, moisture, runoff, watershed, downstream cell, and lake depth where applicable |
 | Left-click an organism | Open its live magnified preview and Overview, Physiology, Genome, and Local environment tabs |
+| `F`, `T` | In the ordinary cell inspector, toggle camera follow or a short visual trail. Manual pan and Home turn off follow |
 | `M` | Expand the selected cell into the microscope or return to the inspector |
+| Habitat → Waste | View accumulated expelled waste per SU². Hide cells with C to see the field clearly |
 | `D` | Toggle the Population dashboard and browse its Genetics tab |
 | `C`, `V`, `A` | Toggle cell visibility, cycle organism colouring, or toggle cellular animation |
 | Wheel or `Page Up` / `Page Down` in the inspector | Scroll the current detail tab |
@@ -77,6 +81,14 @@ The `[world]`, `[space]`, `[hydrology]`, `[climate]`, `[resources]`, `[biomes]`,
 
 The [environment design](docs/ENVIRONMENT.md) describes the climate and soil approximations. Headless integration examples are in [Spatial index](docs/SPATIAL_INDEX.md) and [Simulation persistence](docs/PERSISTENCE.md). The [learning guide](docs/REFINEMENT_LEARNING_GUIDE.md) gives a reading order through the implementation.
 
+## Genesis simulation
+
+The viewer starts paused. Click a cell, open **Physiology**, zoom in and press **F** and **T**. Use **.** to advance one fixed tick. Heading is clockwise from east, speed is SU/h, conversion is nutrients/h and releases are waste/h. Scroll to see the remaining readouts. **D** shows population statistics including combined death causes.
+
+The optional `[genetics]`, `[biology]`, `[physiology]`, `[metabolism]`, `[excretion]` and `[movement]` tables in [default.toml](configs/default.toml) apply on generation. Defaults include 500 founders, diversity 1, hourly updates and an upper bound of one hour per biological substep. Set `enabled = false` under `[biology]` to keep the seeded population static. Set `initial_population = 0` for no cells. Existing presets inherit defaults.
+
+See [Physiology](docs/PHYSIOLOGY.md), [Metabolism](docs/METABOLISM.md), [Resource accounting](docs/RESOURCE_ACCOUNTING.md), [Movement](docs/MOVEMENT.md) and [Snapshot migration](docs/PERSISTENCE.md) for units, equations and provisional parameters. Save and load are Python APIs.
+
 ## Tests
 
 ```powershell
@@ -87,4 +99,6 @@ Run the [headless benchmark](scripts/benchmark_environment.py) to measure genera
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/benchmark_environment.py
+.\.venv\Scripts\python.exe scripts/audit_biology.py --ticks 192 --seeds 17 42
+.\.venv\Scripts\python.exe scripts/audit_biology.py --benchmark --ticks 20
 ```

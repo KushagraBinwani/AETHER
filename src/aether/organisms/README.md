@@ -1,6 +1,6 @@
 # Organisms
 
-The `organisms` package contains the initial artificial-life population model. In the current Genesis implementation it defines a lightweight cell data structure and a deterministic way to seed a population onto suitable ground cells. It does **not** yet implement cell metabolism, movement, reproduction, interaction, neural networks, or evolutionary behaviour.
+The `organisms` package defines deterministic founders, inherited traits, dynamic physiology, metabolism, local competition, survival, exploratory commands and movement. The [biology guide](../../../docs/GENESIS_BIOLOGY_LEARNING_GUIDE.md) walks through each module.
 
 ## Modules
 
@@ -75,8 +75,8 @@ if cells:
 
 Environmental arrays are indexed by integer grid coordinates `[row, column]` (equivalent to `[y, x]`). `ProtoCell.x` and `ProtoCell.y` are instead continuous world-space coordinates. `Space.grid_index(x, y, shape)` converts a valid world-space position back to `(row, column)` and raises `ValueError` when the position lies outside the world bounds.
 
-The current viewer uses a `Space` of `512 × 512` world units and seeds 500 cells after each world generation. Cell placement is therefore independent of the raster resolution while remaining constrained to valid ground cells.
+The default viewer uses 512 × 512 SU and requests 500 founders. Raster resolution influences the sampled ground and available spawn sites.
 
 ## Current scope
 
-`ProtoCell` currently stores state; it does not update that state. `generate_population` initializes a population; it does not simulate population dynamics. The viewer can draw the seeded cells as an overlay, but the presence of a cell on the map should not be interpreted as evidence of implemented biological behaviour. Future physiology, decision-making, movement, reproduction, and cell-to-environment coupling should be added as explicit simulation systems rather than assumed to exist in these two modules.
+Use `Environment.founded(config)` to attach generated cells and call `step()` to run the environment and biology. Raw dataclass defaults describe G0. The founder function expresses each genome and assigns equal relative reserves. Reproduction, mutation and neural control are future work.
