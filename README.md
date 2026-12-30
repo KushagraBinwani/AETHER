@@ -24,11 +24,20 @@ Use `--seed 12345` alongside `--config` to reopen a world with that seed and the
 | `G` or **Configure** | Select a world preset or edit the seed, grid dimensions, and sea level, then regenerate |
 | `Space`, `.`, `-` / `=` | Pause or resume, advance a single tick, or halve or double simulation speed |
 | Left-click the map | Inspect coordinates, surface type, original and conditioned elevation, slope, moisture, runoff, watershed, downstream cell, and lake depth where applicable |
+| Left-click an organism | Open its live magnified preview and Overview, Physiology, Genome, and Local environment tabs |
+| `M` | Expand the selected cell into the microscope or return to the inspector |
+| `D` | Toggle the Population dashboard and browse its Genetics tab |
+| `C`, `V`, `A` | Toggle cell visibility, cycle organism colouring, or toggle cellular animation |
+| Wheel or `Page Up` / `Page Down` in the inspector | Scroll the current detail tab |
 | Mouse wheel | Zoom around the pointer |
 | Right or middle mouse drag | Pan the map |
 | `Home` | Reset the map view |
 | `F11` | Toggle fullscreen and restore the previous window size on return |
-| `Esc` | Quit |
+| `Esc` | Dismiss the active overlay or selection, then quit |
+
+Map zoom defaults to 16×. To set another limit between 5× and 20×, add `--max-zoom` to the launch command. For example, `--preset tropical --max-zoom 20` starts the tropical preset with a 20× limit.
+
+The [Genesis visualization guide](docs/GENESIS_VISUALIZATION.md) covers the microscope, genetic distributions, colours, and manual checks.
 
 ## Terrain settings
 
