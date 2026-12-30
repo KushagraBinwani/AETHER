@@ -1,5 +1,5 @@
 """Terrestrial uptake, feasible conversions, waste transfers and maintenance."""
-from math import fsum
+from math import fsum, ulp
 from typing import TYPE_CHECKING
 
 from .accounting import Ledger
@@ -15,9 +15,12 @@ if TYPE_CHECKING:
 Tile = tuple[int, int]
 
 
-def terrestrial(env: "Environment", tile: Tile) -> bool:
-    # Static soil excludes ocean, channels and initial lake beds. Rising lakes can also block it.
-    return bool(env.world.soil.ground[tile] and not env.lake_id[tile])
+def _soil_transfer(stock: float, amount: float) -> float:
+    """Huge physical tiles can make a requested transfer smaller than one float increment."""
+    quantum = ulp(stock)
+    if quantum > 1e-12:
+        return (amount // quantum) * quantum
+    return amount
 
 
 def store_waste(cell: ProtoCell, amount: float, env: "Environment", tile: Tile,
@@ -30,7 +33,7 @@ def store_waste(cell: ProtoCell, amount: float, env: "Environment", tile: Tile,
     if plan.displaced_nutrients:
         stock = env.resources.nutrients
         room = max(0.0, float(env.world.soil.capacity[tile]) - float(stock[tile]))
-        returned = min(room, plan.displaced_nutrients)
+        returned = _soil_transfer(float(stock[tile]), min(room, plan.displaced_nutrients))
         overflow = plan.displaced_nutrients - returned
         stock[tile] += returned
         env.overflow[tile] += overflow
@@ -69,6 +72,8 @@ def convert(cell: ProtoCell, env: "Environment", tile: Tile, dt: float, ledger: 
 
 def exchange_water(cell: ProtoCell, availability: float, temperature: float, dt: float,
                    cfg: MetabolismConfig, ledger: Ledger) -> None:
+    if not cell.is_alive or not dt:
+        return
     p = cell.phenotype
     uptake = min(max(0.0, p.water_capacity - cell.hydration),
                  cfg.water_uptake * p.exchange_potential * availability * dt)
@@ -96,7 +101,7 @@ def share_nutrients(cells: list[ProtoCell], env: "Environment", tile: Tile, dt: 
         return
     dy, dx = env.spacing
     accessible = min(supply, env.config.metabolism.soil_release * dx * dy * dt)
-    withdrawal = min(accessible, demand)
+    withdrawal = _soil_transfer(supply, min(accessible, demand))
     if demand > accessible and sum(r > 0 for r in requests) > 1:
         ledger.contested_tiles += 1
     fraction = withdrawal / demand
@@ -113,7 +118,7 @@ def metabolize_tile(cells: list[ProtoCell], env: "Environment", tile: Tile, dt: 
     rates = cfg.metabolism
     temperature = float(env.weather.temperature[tile])
     available = 0.0
-    if terrestrial(env, tile):
+    if env.terrestrial(tile):
         share_nutrients(cells, env, tile, dt, ledger)
         # Soil moisture already includes delayed freshwater proximity.
         available = float(env.resources.moisture[tile])

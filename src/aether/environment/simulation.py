@@ -1,4 +1,4 @@
-"""Fixed-step environmental updates over precomputed world fields."""
+"""Fixed-step environmental and biological updates over precomputed world fields."""
 
 from dataclasses import replace
 
@@ -13,15 +13,13 @@ from .config import WorldConfig
 from .hydrology import Hydrology, freshwater_moisture
 from .resources import initialize_resources, update_resources
 from .seasons import WeatherDrivers
-from .world import World
+from .world import World, generate_world
 
 
 class Environment:
     @classmethod
     def founded(cls, config: WorldConfig) -> "Environment":
         """Generate a world and attach its seeded founders to the clock."""
-        from .world import generate_world
-
         world = generate_world(config)
         cells = generate_population(world.soil.ground, world.space, config.seed,
                                     config.biology.initial_population, config.genetics.diversity)
@@ -71,6 +69,10 @@ class Environment:
             return "Fixed season"
         year = self.config.clock.year_days
         return ("N. spring", "N. summer", "N. autumn", "N. winter")[int((self.days % year) * 4 / year)]
+
+    def terrestrial(self, tile: tuple[int, int]) -> bool:
+        """Static soil excludes ocean, channels and initial lake beds. Rising lakes also block it."""
+        return bool(self.world.soil.ground[tile] and not self.lake_id[tile])
 
     def step(self) -> None:
         self.step_environment()

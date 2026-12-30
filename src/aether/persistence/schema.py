@@ -1,6 +1,6 @@
 """Versioned archive schema and validation shared by save and load."""
 
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from hashlib import sha256
 from math import isfinite
 from numbers import Integral, Real
@@ -116,6 +116,8 @@ def population_records(population, space: Space) -> list:
             raise SaveFormatError("Invalid ProtoCell genome")
 
         record.append(asdict(cell.genome))
+        if not isinstance(cell.activity, Activity):
+            raise SaveFormatError("Invalid ProtoCell activity")
         record.append(asdict(cell.activity))
 
         records.append(record)
@@ -224,10 +226,7 @@ def population_from_records(
             cell.nutrients = .5 * p.nutrient_capacity
         try:
             # Legacy corpses may have negative health. Preserve that exact historical value.
-            if cell.is_alive:
-                calculate_physiology(cell)
-            elif min(cell.energy, cell.hydration, cell.nutrients, cell.waste, cell.age) < 0:
-                raise ValueError("Negative corpse reserve")
+            calculate_physiology(cell if cell.health >= 0 else replace(cell, health=0))
         except ValueError as error:
             raise SaveFormatError(f"Invalid reserves for cell {ident}") from error
         population.append(cell)

@@ -4,7 +4,6 @@ from math import cos, hypot, inf, isclose, sin, tau
 from typing import TYPE_CHECKING
 
 from .cell import ProtoCell
-from .metabolism import terrestrial
 from .physiology import nonnegative
 
 if TYPE_CHECKING:
@@ -38,7 +37,7 @@ def _clearance(cell: ProtoCell, env: "Environment", ux: float, uy: float, limit:
     sx, sy = (1 if ux > 0 else -1), (1 if uy > 0 else -1)
 
     def clear(r: int, c: int) -> bool:
-        return 0 <= r < rows and 0 <= c < cols and terrestrial(env, (r, c))
+        return 0 <= r < rows and 0 <= c < cols and env.terrestrial((r, c))
 
     while True:
         tx = ((col + (sx > 0)) * dx - cell.x) / ux if ux else inf
@@ -70,7 +69,7 @@ def move(cell: ProtoCell, command: MotorCommand, env: "Environment", dt: float) 
     shape = env.world.soil.ground.shape
     tile = space.grid_index(cell.x, cell.y, shape)
     state = cell.activity
-    state.blocked = not terrestrial(env, tile)
+    state.blocked = not env.terrestrial(tile)
     state.speed = 0.0
     if state.blocked:
         return Travel(requested, 0, 0, True)
@@ -85,7 +84,7 @@ def move(cell: ProtoCell, command: MotorCommand, env: "Environment", dt: float) 
     ux, uy = cos(cell.orientation), sin(cell.orientation)
     distance, state.blocked = _clearance(cell, env, ux, uy, limit, *tile)
     x, y = cell.x + ux * distance, cell.y + uy * distance
-    if not space.contains(x, y) or not terrestrial(env, space.grid_index(x, y, shape)):
+    if not space.contains(x, y) or not env.terrestrial(space.grid_index(x, y, shape)):
         # Defensive guard for rounding at nearly parallel boundaries.
         state.blocked = True
         return Travel(requested, 0, 0, True)

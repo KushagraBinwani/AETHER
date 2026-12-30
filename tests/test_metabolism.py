@@ -93,3 +93,36 @@ def test_flood_blocks_intake_and_motion_but_waste_is_accounted():
     assert ledger.passive > 0 and ledger.active > 0 and ledger.water_out > 0
     assert env.waste[0, 0] == ledger.active + ledger.passive
     assert max(map(abs, Inventory.sample(env).residuals(before, ledger).values())) < 1e-12
+
+
+def test_extreme_tiles_cannot_issue_sub_precision_awards():
+    env = domain(conversion_rate=0)
+    env.world.soil.capacity[0, 0] = 2**56
+    env.resources.nutrients[0, 0] = 2**55
+    ledger = advance_biology(env)
+    assert ledger.withdrawn == 0 and env.population[0].nutrients == 10
+    store_waste(env.population[0], 11, env, (0, 0), ledger)
+    assert ledger.returned == 0 and ledger.overflow == pytest.approx(1)
+
+
+def test_unexplained_transfers_are_detected_separately():
+    env = domain()
+    original = Inventory.sample(env)
+    ledger = advance_biology(env)
+    env.population[0].energy += 1
+    env.resources.nutrients[0, 0] -= 1
+    residual = Inventory.sample(env).residuals(original, ledger)
+    assert residual["soil"] == pytest.approx(-1)
+    assert residual["energy"] == pytest.approx(1)
+
+
+def test_repeated_local_displacement_cannot_multiply_nutrients():
+    env = domain()
+    c = env.population[0]
+    log = Ledger()
+    c.nutrients = 18
+    first = store_waste(c, 25, env, (0, 0), log)
+    second = store_waste(c, 25, env, (0, 0), log)
+    assert first.rejected_waste == pytest.approx(5) and second.rejected_waste == 25
+    assert log.overflow == pytest.approx(18) and log.returned == 0
+    assert log.displaced == pytest.approx(18) and c.nutrients == 0
