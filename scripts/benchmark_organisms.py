@@ -1,6 +1,7 @@
 """Measure native map drawing and picking with seeded, isolated populations."""
 
 from random import Random
+from math import ceil
 from statistics import median
 from time import perf_counter
 import tracemalloc
@@ -11,8 +12,17 @@ from aether.environment.config import WorldConfig
 from aether.environment.spatial_index import SpatialIndex
 from aether.organisms.cell import ProtoCell
 from aether.organisms.genome import generate_founder_genomes
+from aether.visualization import organisms
 from aether.visualization.palette import ViewMode
 from aether.visualization.viewer import Viewer
+
+
+def sprite_metrics() -> tuple[int, int, int | None]:
+    if hasattr(organisms, "sprite_cache_info"):
+        return organisms.sprite_cache_info()
+    caches = [getattr(organisms, name).cache_info()
+              for name in ("tiny_sprite", "_medium_sprite", "_large_map_sprite", "_observation_sprite")]
+    return sum(info.hits for info in caches), sum(info.misses for info in caches), None
 
 
 def benchmark(viewer: Viewer, count: int) -> None:
@@ -29,12 +39,17 @@ def benchmark(viewer: Viewer, count: int) -> None:
         rect = viewer.map_rect()
         projection = viewer.cell_projection(rect)
         viewer.screen.set_clip(viewer.map_area)
+        before = sprite_metrics()
+        start = perf_counter()
         viewer.draw_cells(rect)
+        cold_ms = (perf_counter() - start) * 1000
+        warmed = sprite_metrics()
         durations = []
         for _ in range(12):
             start = perf_counter()
             viewer.draw_cells(rect)
             durations.append((perf_counter() - start) * 1000)
+        after = sprite_metrics()
         tracemalloc.start()
         viewer.draw_cells(rect)
         _, peak = tracemalloc.get_traced_memory()
@@ -55,7 +70,11 @@ def benchmark(viewer: Viewer, count: int) -> None:
             for _ in range(60):
                 pick()
             elapsed.append((perf_counter() - start) * 1e6 / 60)
-        print(f"{count},{zoom},{median(durations):.3f},{peak},{elapsed[0]:.2f},{elapsed[1]:.2f},{build_ms:.2f}")
+        p95 = sorted(durations)[ceil(0.95 * len(durations)) - 1]
+        prepared = getattr(getattr(viewer, "cell_layer", None), "prepared_pixel_bytes", None)
+        print(f"{count},{zoom},{median(durations):.3f},{p95:.3f},{peak},{elapsed[0]:.2f},{elapsed[1]:.2f},"
+              f"{build_ms:.2f},{warmed[1] - before[1]},{after[0] - warmed[0]},{after[1] - warmed[1]},"
+              f"{after[2] if after[2] is not None else 'unknown'},{cold_ms:.3f},{prepared}", flush=True)
     viewer.screen.set_clip(None)
 
 
@@ -86,7 +105,8 @@ if __name__ == "__main__":
         window = pygame.display.set_mode((1366, 768))
         small_world = Viewer(window, WorldConfig(width=96, height=72))
         small_world.set_mode(ViewMode.TERRAIN)
-        print("population,zoom,draw_ms,python_peak_bytes,linear_pick_us,indexed_pick_us,index_build_ms")
+        print("population,zoom,median_ms,p95_ms,python_peak_bytes,linear_pick_us,indexed_pick_us,index_build_ms,"
+              "warmup_misses,measured_hits,measured_misses,retained_sprite_pixel_bytes,cold_ms,prepared_pixel_bytes")
         for count in (500, 1000, 5000, 10000):
             benchmark(small_world, count)
         benchmark_viewer(window)
