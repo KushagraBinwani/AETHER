@@ -1,12 +1,14 @@
 """Live cell observation and tabbed readouts for the inspector and microscope."""
 
 from dataclasses import dataclass
+from math import degrees
 from typing import TYPE_CHECKING
 
 import pygame
 
 from aether.environment.biomes import BIOME_NAMES
 from aether.organisms.cell import ProtoCell
+from aether.organisms.physiology import calculate_physiology
 
 from .genetic_views import GENE_CATEGORIES, gene_label
 from .organisms import cell_colour, draw_organism
@@ -102,7 +104,13 @@ class CellInspector:
         viewer.text(f"CELL #{cell.cell_id}", left, layout.panel.y + px(10), font=viewer.heading_font)
         pygame.draw.circle(screen, ACCENT if cell.is_alive else (220, 147, 129),
                            (left + px(4), layout.panel.y + px(44)), max(1, px(3)))
-        viewer.text(f"{status}  ·  Generation {cell.generation}", left + px(13), layout.panel.y + px(33), color=SECONDARY)
+        status_box = pygame.Rect(left + px(13), layout.panel.y + px(32), px(126), px(21))
+        viewer.bounded_text(f"{status}  ·  Gen {cell.generation}", status_box, color=SECONDARY, center_y=True)
+        if not microscope:
+            follow = "Following" if viewer.follow else "Follow"
+            trail = "Trail on" if viewer.show_trail else "Trail"
+            rect = pygame.Rect(left + px(143), layout.panel.y + px(32), layout.stage.width - px(143), px(21))
+            viewer.bounded_text(f"F  {follow}   ·   T  {trail}", rect, font=viewer.label_font, color=ACCENT, center_y=True)
         viewer.button(layout.close, "×", False)
         self._draw_stage(viewer, cell, layout, microscope)
         for index, rect in enumerate(layout.tabs):
@@ -135,11 +143,28 @@ class CellInspector:
 
     def rows(self, viewer: "Viewer", cell: ProtoCell) -> list[tuple[str, str, float | None]]:
         if self.tab == 0:
-            return [("Cell centre", f"{cell.x:.2f}, {cell.y:.2f} SU", None), ("Age", f"{cell.age:.2f}", None),
+            return [("Cell centre", f"{cell.x:.2f}, {cell.y:.2f} SU", None), ("Age", f"{cell.age:.2f} h", None),
                     ("Diameter", f"{cell.diameter:.2f} SU", None), ("Health", f"{cell.health:.2f}", None)]
         if self.tab == 1:
-            return [(name.capitalize(), f"{getattr(cell, name):.2f}", None)
-                    for name in ("health", "energy", "hydration", "nutrients", "biomass", "waste")]
+            p, activity = cell.phenotype, cell.activity
+            state = calculate_physiology(cell)
+            return [
+                ("Health", f"{cell.health:.2f} / 100", cell.health / 100),
+                ("Energy", f"{cell.energy:.2f} / {p.energy_capacity:.2f}", state.energy_saturation),
+                ("Hydration", f"{cell.hydration:.2f} / {p.water_capacity:.2f}", state.hydration_saturation),
+                ("Nutrients", f"{cell.nutrients:.2f} / {state.effective_nutrient_capacity:.2f}", state.nutrient_saturation),
+                ("Speed", f"{activity.speed:.3f} SU/h", None),
+                ("Heading", f"{degrees(cell.orientation) % 360:.1f}°", None),
+                ("Conversion", f"{activity.conversion:.3f} N/h", None),
+                ("Passive release", f"{activity.passive_release:.3f} W/h", None),
+                ("Active release", f"{activity.active_release:.3f} W/h", None),
+                ("Shared capacity", f"{p.nutrient_capacity:.2f}", None),
+                ("Biomass", f"{cell.biomass:.3f}", None),
+                ("Waste", f"{cell.waste:.3f}", None),
+                ("Waste concentration", f"{state.waste_concentration:.3f}", None),
+                ("Waste saturation", f"{state.waste_saturation:.1%}", state.waste_saturation),
+                ("Toxicity pressure", f"{state.toxicity_pressure:.3f}", None),
+            ] + [("Death", cause.title(), None) for cause in activity.death.split("+") if cause]
         if self.tab == 2:
             result = []
             for category, genes in GENE_CATEGORIES.items():
@@ -157,6 +182,8 @@ class CellInspector:
                 ("Rainfall", f"{weather.rainfall[index]:.2f} mm/day", None),
                 ("Soil moisture", f"{environment.resources.moisture[index]:.2f}", None),
                 ("Soil nutrients", f"{environment.resources.nutrients[index]:.2f} units", None),
+                ("Expelled waste", f"{environment.waste[index]:.3f} W", None),
+                ("Nutrient overflow", f"{environment.overflow[index]:.3f} N", None),
                 ("Lake depth", f"{environment.lake_depth[index]:.3f}", None)]
 
     def _draw_information(self, viewer: "Viewer", cell: ProtoCell, area: pygame.Rect) -> None:
@@ -177,11 +204,12 @@ class CellInspector:
                 continue
             if index % 2 == 0:
                 pygame.draw.rect(screen, BACKGROUND, (area.x, y, area.width - px(6), height), border_radius=px(3))
-            viewer.text(label, area.x + px(4), y, color=SECONDARY)
-            value_width = viewer.body_font.size(value)[0]
-            viewer.text(value, right - value_width, y)
+            value_width = min(viewer.body_font.size(value)[0], round(area.width * .51))
+            viewer.bounded_text(label, pygame.Rect(area.x + px(4), y, right - value_width - area.x - px(9), height),
+                                color=SECONDARY)
+            viewer.bounded_text(value, pygame.Rect(right - value_width, y, value_width, height))
             if fraction is not None:
-                start = max(area.left + px(164), area.left + px(9) + viewer.body_font.size(label)[0])
+                start = max(area.left + px(87 if self.tab == 1 else 164), area.left + px(9) + viewer.body_font.size(label)[0])
                 end = right - value_width - px(8)
                 if end > start:
                     pygame.draw.rect(screen, BORDER, (start, y + height // 2, end - start, px(3)))

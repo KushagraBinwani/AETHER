@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 import pygame
 
 from aether.organisms.cell import ProtoCell
+from aether.organisms.physiology import calculate_physiology
+from aether.organisms.survival import CAUSES
 
 from .cell_colours import COLOUR_MODES
 from .genetic_views import GENE_CATEGORIES, gene_distribution, gene_label
@@ -44,6 +46,12 @@ def calculate_population_stats(cells: list[ProtoCell]) -> dict[str, int | float 
             if living else None
         )
 
+    snapshots = [calculate_physiology(cell) for cell in living]
+    for name in ("energy_saturation", "hydration_saturation", "waste_saturation"):
+        stats[name] = fmean(getattr(state, name) for state in snapshots) if living else None
+    stats["speed"] = fmean(cell.activity.speed for cell in living) if living else None
+    for cause in CAUSES:
+        stats[cause] = sum(cause in cell.activity.death.split("+") for cell in cells)
     return stats
 
 
@@ -166,19 +174,25 @@ class PopulationDashboard:
             button("colour", "Colour map by trait")
         else:
             population = (("Total population", "total"), ("Living population", "living"), ("Retained dead", "dead"),
-                          ("Average age", "average_age"), ("Highest generation", "highest_generation"),
-                          ("Average generation", "average_generation"))
+                          ("Average age (h)", "average_age"), ("Highest generation", "highest_generation"),
+                          ("Average generation", "average_generation"),
+                          ("Deaths · starvation", "starvation"), ("Deaths · dehydration", "dehydration"),
+                          ("Deaths · toxicity", "toxicity"), ("Deaths · thermal", "thermal"))
             physiology = tuple((field.capitalize(), field) for field in ("energy", "hydration", "health",
                                                                         "nutrients", "biomass", "waste"))
+            physiology += (("Energy saturation", "energy_saturation"), ("Water saturation", "hydration_saturation"),
+                           ("Waste saturation", "waste_saturation"), ("Speed (SU/h)", "speed"))
             for x, name, fields in ((24, "RETAINED POPULATION", population), (355, "LIVING PHYSIOLOGY AVERAGES", physiology)):
                 text(heading, name, x, 120, ACCENT)
                 for index, (name, field) in enumerate(fields):
-                    y = 162 + 35 * index
+                    y = 150 + 24 * index
                     text(label, name, x, y, SECONDARY)
                     number = self.stats[field]
                     display = f"{number:.2f}" if isinstance(number, float) else display_value(number)
-                    text(value, display, x + 196, y)
-            text(label, "Age and generation include all retained cells.", 24, 389, SECONDARY)
+                    if field.endswith("_saturation") and number is not None:
+                        display = f"{number:.1%}"
+                    text(value, display, x + 210, y)
+            text(label, "Age includes retained dead. A death can have several causes.", 24, 398, SECONDARY)
         text(label, "D or Esc to close", 24, 434, SECONDARY)
         if selected is not None:
             button("inspect", f"Inspect #{selected.cell_id}", True)

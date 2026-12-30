@@ -33,6 +33,7 @@ class ViewMode(Enum):
     NUTRIENTS = "Nutrients"
     PRODUCTIVITY = "Productivity"
     BIOME = "Biomes"
+    WASTE = "Waste"
 
 
 OCEAN_COLOR = (38, 86, 116)
@@ -49,6 +50,7 @@ BIOME_COLORS = ((25, 61, 87), (74, 160, 161), (90, 135, 128), (215, 172, 106),
                 (65, 103, 91), (155, 157, 151), (151, 130, 115), (223, 232, 235))
 
 ENVIRONMENT_RAMPS = {
+    ViewMode.WASTE: ((0, .05, .65, 3), ((15, 26, 38), (75, 56, 112), (196, 86, 115), (255, 210, 130))),
     ViewMode.TEMPERATURE: ((-30, 0, 18, 38), ((57, 74, 138), (103, 169, 207), (230, 211, 129), (201, 68, 62))),
     ViewMode.RAINFALL: ((0, 1, 3, 7), ((47, 32, 44), (89, 83, 133), (73, 170, 181), (183, 240, 219))),
     ViewMode.WIND: ((0, 3, 8, 20), ((26, 38, 52), (71, 111, 133), (135, 179, 183), (245, 226, 173))),
@@ -60,7 +62,7 @@ ENVIRONMENT_RAMPS = {
     ViewMode.PRODUCTIVITY: ((0, .15, .45, 1), ((22, 32, 40), (62, 112, 87), (157, 190, 117), (235, 239, 162))),
 }
 DYNAMIC_MODES = {ViewMode.TEMPERATURE, ViewMode.RAINFALL, ViewMode.SUNLIGHT, ViewMode.HUMIDITY,
-                 ViewMode.EVAPORATION, ViewMode.MOISTURE, ViewMode.NUTRIENTS, ViewMode.PRODUCTIVITY}
+                 ViewMode.EVAPORATION, ViewMode.MOISTURE, ViewMode.NUTRIENTS, ViewMode.PRODUCTIVITY, ViewMode.WASTE}
 LAKE_MODES = {ViewMode.TERRAIN, ViewMode.WATER, ViewMode.LAKE_DEPTH}
 
 
@@ -148,6 +150,9 @@ def _environment_pixels(world: World, mode: ViewMode, environment: "Environment 
         field = np.hypot(normals.wind_east, normals.wind_south)
     elif mode is ViewMode.FERTILITY:
         field = world.soil.fertility
+    elif mode is ViewMode.WASTE:
+        area = world.space.cell_area(world.soil.ground.shape)
+        field = environment.waste / area if environment else np.zeros_like(world.soil.capacity)
     elif mode is ViewMode.NUTRIENTS:
         if environment:
             cell_area = world.space.cell_area(world.terrain.elevation.shape)
