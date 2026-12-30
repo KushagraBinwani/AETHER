@@ -11,16 +11,22 @@ from aether.environment.biomes import BIOME_NAMES
 from aether.environment.config import WorldConfig
 from aether.environment.simulation import Environment
 from aether.environment.world import generate_world
+from aether.organisms.cell import ProtoCell
 from aether.organisms.population import generate_population
-from .dashboard import draw_population_dashboard
 
+from .cell_colours import COLOUR_MODES, RAMP, build_colour_scale
+from .cell_inspector import CellInspector
+from .cell_layer import CellLayer
+from .cell_projection import CellProjection
+from .dashboard import PopulationDashboard
 from .palette import (BIOME_COLORS, DYNAMIC_MODES, ENVIRONMENT_RAMPS, ELEVATION_COLORS, LAKE_MODES,
                       FLOW_COLORS, LAKE_COLOR, LAKE_COLORS, MOISTURE_COLORS,
                       OCEAN_COLOR, RIVER_COLOR, SLOPE_COLORS, TERRAIN_RIVER_COLOR, ViewMode, map_pixels, wind_scale)
-from .rivers import draw_rivers
+from .rivers import draw_projected_rivers, draw_rivers, river_segments
 from .theme import ACCENT, BACKGROUND, BORDER, PANEL, SECONDARY, TEXT
+from .ui_text import fit_line
 from .world_editor import WorldEditor
-from .organisms import draw_organism
+from .organisms import cell_colour
 
 
 WINDOW_SIZE = (1080, 700)
@@ -33,12 +39,24 @@ LAYERS = {
 
 
 class Viewer:
-    def __init__(self, screen: pygame.Surface, config: WorldConfig) -> None:
+    def __init__(self, screen: pygame.Surface, config: WorldConfig, max_zoom: float = 16) -> None:
         self.screen = screen
         self.config = config
         self.show_cells = True
+        self.animate_cells = True
+        self.max_zoom = max_zoom
         self.dashboard_open = False
+        self.dashboard = PopulationDashboard()
+        self.microscope_open = False
+        self.inspector = CellInspector()
+        self.population_revision = 0
+        self.cell_layer = CellLayer()
+        self.colour_mode = 0
+        self._colour_key = None
+        self._colour_scale = None
+        self._scrim = None
         self.selected_cell = None
+        self._selection_key = None
         self.mode = ViewMode.TERRAIN
         self.group = "Geography"
         self.last_modes = {group: modes[0] for group, modes in LAYERS.items()}
@@ -50,6 +68,7 @@ class Viewer:
         self.windowed_size = screen.get_size()
         self.layout_size = None
         self.font_sizes = None
+        self._ui_fonts = {}
         self.update_layout()
         self.drag_button = None
         self.reset_view()
@@ -86,10 +105,70 @@ class Viewer:
         self.world_button = self.regenerate_button.move(button_width + px(7), 0)
         font_sizes = tuple(max(1, px(size)) for size in (30, 15, 17))
         if font_sizes != self.font_sizes:
-            self.title_font = pygame.font.SysFont("segoeui", font_sizes[0], bold=True)
-            self.label_font = pygame.font.SysFont("segoeui", font_sizes[1], bold=True)
-            self.body_font = pygame.font.SysFont("segoeui", font_sizes[2])
+            self.title_font = self.ui_font(font_sizes[0], True)
+            self.label_font = self.ui_font(font_sizes[1], True)
+            self.body_font = self.ui_font(font_sizes[2], False)
+            self.heading_font = self.ui_font(max(1, px(22)), True)
             self.font_sizes = font_sizes
+
+    def ui_font(self, size: int, bold: bool) -> pygame.font.Font:
+        key = size, bold
+        if key not in self._ui_fonts:
+            self._ui_fonts[key] = pygame.font.SysFont("segoeui,dejavusans,arial", size, bold=bold)
+        return self._ui_fonts[key]
+
+    @property
+    def cells(self) -> list[ProtoCell]:
+        return self._cells
+
+    @cells.setter
+    def cells(self, cells: list[ProtoCell]) -> None:
+        self._cells = cells
+        self.selected_cell = None
+        self.microscope_open = False
+        self.inspector.reset()
+        self.notify_population_changed()
+
+    def notify_population_changed(self) -> None:
+        """Publish a mutation batch before the next render, including while paused."""
+        self.population_revision += 1
+
+    @property
+    def population_key(self) -> tuple[int, int, int, int]:
+        return self.population_revision, id(self.environment), self.environment.tick, len(self.cells)
+
+    @property
+    def cell_phase(self) -> float:
+        return self.environment.tick + self.environment._credit if self.animate_cells else 0.0
+
+    def cell_projection(self, rect: pygame.Rect | None = None) -> CellProjection:
+        return CellProjection(self.map_rect() if rect is None else rect, self.space, self.zoom)
+
+    def toggle_microscope(self) -> None:
+        if self.selected_cell is not None and self.world_editor is None:
+            self.microscope_open = not self.microscope_open
+            self.dashboard_open = False
+            self.drag_button = None
+
+    def dismiss_observation(self) -> None:
+        if self.microscope_open:
+            self.microscope_open = False
+        else:
+            self.selected_cell = None
+            self.selected = None
+
+    def validate_selection(self) -> None:
+        if self.selected_cell is None:
+            return
+        key = self.population_key, id(self.selected_cell), self.show_cells
+        if key == self._selection_key:
+            return
+        self._selection_key = key
+        if not self.show_cells or not any(cell is self.selected_cell for cell in self.cells):
+            self.selected_cell = None
+            self.selected = None
+            self.microscope_open = False
+            self.inspector.reset()
 
     def ui_px(self, value: int) -> int:
         return round(value * self.ui_scale)
@@ -132,6 +211,7 @@ class Viewer:
         self.flow_unit = "cells" if self.config.climate.runoff_mode == "uniform" else "equiv."
         self.selected = None
         self.selected_cell = None
+        self.dashboard_open = False
         self.tick_ms = 0.0
         self.set_mode(self.mode)
 
@@ -152,14 +232,16 @@ class Viewer:
         pixels = map_pixels(self.world, self.config.sea_level, mode, self.environment)
         # Pygame surfarrays are indexed [x, y, channel].
         self.map_image = pygame.surfarray.make_surface(pixels.swapaxes(0, 1)).convert()
+        self.base_map_image = self.map_image
+        self.channels = None
         if mode in (ViewMode.TERRAIN, ViewMode.WATER):
             detail = 3
             size = self.config.width * detail, self.config.height * detail
-            scaler = pygame.transform.smoothscale if mode is ViewMode.TERRAIN else pygame.transform.scale
-            self.map_image = scaler(self.map_image, size)
-            color = TERRAIN_RIVER_COLOR if mode is ViewMode.TERRAIN else RIVER_COLOR
+            self.map_image = pygame.transform.smoothscale(self.map_image, size)
+            self.channel_colour = TERRAIN_RIVER_COLOR if mode is ViewMode.TERRAIN else RIVER_COLOR
             water = self.environment.surface_water()
-            draw_rivers(self.map_image, water, water.channel_threshold, detail, color)
+            self.channels = river_segments(water, water.channel_threshold)
+            draw_rivers(self.map_image, water, water.channel_threshold, detail, self.channel_colour, segments=self.channels)
         self.scaled_map = self.map_image
         self.scale_key = None
         self.map_tick = self.environment.tick
@@ -215,6 +297,8 @@ class Viewer:
 
     def open_editor(self) -> None:
         self.drag_button = None
+        self.dashboard_open = False
+        self.microscope_open = False
         self.world_editor = WorldEditor(self.config)
         pygame.key.start_text_input()
 
@@ -246,51 +330,31 @@ class Viewer:
 
     
     def select_cell(self, position: tuple[int, int]) -> None:
-        """Select the nearest living organism under the mouse."""
-
-        rect = self.map_rect()
-        self.selected_cell = None
-
-        if not self.map_area.collidepoint(position) or not rect.collidepoint(position):
-            return
-
-        scale_x = rect.width / self.space.width
-        scale_y = rect.height / self.space.height
-
-        mouse_x, mouse_y = position
-        nearest_cell = None
-        nearest_distance = float("inf")
-
-        for cell in self.cells:
-            if not cell.is_alive:
-                continue
-
-            screen_x = rect.left + cell.x * scale_x
-            screen_y = rect.top + cell.y * scale_y
-
-            distance = pygame.Vector2(
-                mouse_x - screen_x,
-                mouse_y - screen_y
-            ).length()
-
-            visual_radius = max(
-                3,
-                round(cell.radius * min(scale_x, scale_y)),
-                round(3 * self.zoom)
-            )
-
-            hit_radius = max(8, visual_radius + 3)
-            if distance <= hit_radius and distance < nearest_distance:
-                nearest_cell = cell
-                nearest_distance = distance
-
-        self.selected_cell = nearest_cell
+        cell = None
+        if self.show_cells and self.map_area.collidepoint(position):
+            cell = self.cell_projection().pick(self.cells, position)
+        if cell is not self.selected_cell:
+            self.inspector.reset()
+        self.selected_cell = cell
+        if cell is not None:
+            y, x = self.space.grid_index(*cell.position, self.world.terrain.elevation.shape)
+            self.selected = (x, y)
+        else:
+            self.select(position)
 
     def zoom_at(self, position: tuple[int, int], steps: int) -> None:
         previous_scale = self.map_scale()
-        self.zoom = max(1.0, min(5.0, self.zoom * 1.2**steps))
+        self.zoom = max(1.0, min(self.max_zoom, self.zoom * 1.2**steps))
         cursor_offset = pygame.Vector2(position) - self.map_area.center
         self.pan += cursor_offset * (1 / self.map_scale() - 1 / previous_scale)
+        self.clamp_pan()
+
+    def clamp_pan(self) -> None:
+        scale = self.map_scale()
+        for axis, extent, viewport in (("x", self.space.width, self.map_area.width),
+                                       ("y", self.space.height, self.map_area.height)):
+            maximum = max(0.0, (extent - viewport / scale) / 2)
+            setattr(self.pan, axis, max(-maximum, min(maximum, getattr(self.pan, axis))))
 
     def handle_event(self, event: pygame.event.Event) -> bool:
         if event.type == pygame.QUIT:
@@ -300,11 +364,31 @@ class Viewer:
             self.update_layout()
         elif event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
             self.toggle_fullscreen()
+        elif event.type == pygame.WINDOWFOCUSLOST:
+            self.drag_button = None
         elif self.world_editor is not None:
             self.world_editor.handle(event, self)
+        elif self.dashboard_open:
+            if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_d):
+                self.dashboard_open = False
+            else:
+                self.dashboard.handle(event, self)
+        elif self.microscope_open:
+            if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_m):
+                self.microscope_open = False
+            else:
+                self.inspector.handle(event, self, microscope=True)
+        elif self.selected_cell is not None and self.inspector.handle(event, self):
+            pass
         elif event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
-                return False
+                if self.selected_cell is not None:
+                    self.dismiss_observation()
+                    self.selected = None
+                elif self.selected is not None:
+                    self.selected = None
+                else:
+                    return False
             if pygame.K_1 <= event.key <= pygame.K_8:
                 self.group = "Geography"
                 self.set_mode(LAYERS[self.group][event.key - pygame.K_1])
@@ -312,8 +396,16 @@ class Viewer:
                 self.regenerate()
             elif event.key == pygame.K_c:
                 self.show_cells = not self.show_cells
+                self.validate_selection()
             elif event.key == pygame.K_d:
-                self.dashboard_open = not self.dashboard_open
+                self.drag_button = None
+                self.dashboard_open = True
+            elif event.key == pygame.K_m:
+                self.toggle_microscope()
+            elif event.key == pygame.K_a:
+                self.animate_cells = not self.animate_cells
+            elif event.key == pygame.K_v:
+                self.colour_mode = (self.colour_mode + 1) % len(COLOUR_MODES)
             elif event.key == pygame.K_HOME:
                 self.reset_view()
             elif event.key == pygame.K_g:
@@ -334,7 +426,6 @@ class Viewer:
         elif event.type == pygame.MOUSEBUTTONDOWN:
             if self.map_area.collidepoint(event.pos):
                 if event.button == 1:
-                    self.select(event.pos)
                     self.select_cell(event.pos)
                 elif event.button in (2, 3):
                     self.drag_button = event.button
@@ -359,8 +450,7 @@ class Viewer:
             self.drag_button = None
         elif event.type == pygame.MOUSEMOTION and self.drag_button is not None:
             self.pan += pygame.Vector2(event.rel) / self.map_scale()
-        elif event.type == pygame.WINDOWFOCUSLOST:
-            self.drag_button = None
+            self.clamp_pan()
         return True
 
     def text(self, value: str, x: int, y: int, *, font=None, color=TEXT) -> None:
@@ -371,69 +461,59 @@ class Viewer:
         self.panel_text(value, y, font=self.label_font, color=ACCENT)
 
     def panel_text(self, value: str, y: int, *, font=None, color=TEXT) -> None:
-        self.text(value, self.panel_x, self.panel_area.top + self.ui_px(y), font=font, color=color)
+        self.panel_slot_text(value, self.panel_x, self.panel_area.top + self.ui_px(y), font=font, color=color)
+
+    def panel_slot_text(self, value: str, x: int, y: int, *, width: int | None = None, font=None, color=TEXT) -> None:
+        available = self.panel_area.right - self.ui_px(18) - x
+        region = pygame.Rect(x, y, available if width is None else min(width, available),
+                             min(self.ui_px(18), self.panel_area.bottom - y))
+        self.bounded_text(value, region, font=font, color=color)
+
+    def bounded_text(self, value: str, region: pygame.Rect, *, font=None, color=TEXT, center_y=False) -> None:
+        font = font or self.body_font
+        bold = font is self.label_font
+        size = self.font_sizes[1 if bold else 2]
+        value, fitted = fit_line(value, font, lambda smaller: self.ui_font(smaller, bold),
+                                 size, region.width, region.height)
+        if value:
+            y = region.centery - fitted.size(value)[1] // 2 if center_y else region.top
+            self.text(value, region.left, y, font=fitted, color=color)
 
     def button(self, rect: pygame.Rect, value: str, active: bool) -> None:
         pygame.draw.rect(self.screen, (48, 73, 65) if active else BACKGROUND, rect, border_radius=4)
         pygame.draw.rect(self.screen, ACCENT if active else BORDER, rect, 1, border_radius=4)
-        self.text(value, rect.left + self.ui_px(9), rect.centery - self.body_font.get_height() // 2,
-                  color=TEXT if active else SECONDARY)
+        self.bounded_text(value, rect.inflate(-self.ui_px(12), -self.ui_px(2)),
+                          color=TEXT if active else SECONDARY, center_y=True)
 
     def draw_cells(self, rect: pygame.Rect) -> None:
+        projection = self.cell_projection(rect)
+        key = (*self.population_key, self.colour_mode, self.dashboard.gene)
+        if self._colour_key != key:
+            self._colour_key = key
+            self._colour_scale = build_colour_scale(self.cells, COLOUR_MODES[self.colour_mode], self.dashboard.gene)
+        scene = key, tuple(rect), tuple(self.map_area), self.space, projection.minimum
+        colour_for = self._colour_scale.colour if self._colour_scale else cell_colour
+        self.cell_layer.prepare(scene, self.cells, projection, self.map_area, colour_for)
+        self.cell_layer.draw(self.screen, self.cell_phase, self.selected_cell, projection, self.map_area)
 
-        scale_x = rect.width / self.space.width
-        scale_y = rect.height / self.space.height
-
-        scale = min(scale_x, scale_y)
-
-        for cell in self.cells:
-
-            if not cell.is_alive:
-                continue
-
-            screen_x = round(rect.left + cell.x * scale_x)
-            screen_y = round(rect.top + cell.y * scale_y)
-
-            position = (screen_x, screen_y)
-
-            # Visual magnification without changing physical size.
-            radius = max(
-                3,
-                round(cell.radius * scale),
-                round(3 * self.zoom)
-            )
-
-            # Skip organisms outside the visible map area.
-            margin = radius * 2 + 5
-
-            if not self.map_area.inflate(
-                margin * 2,
-                margin * 2
-            ).collidepoint(position):
-                continue
-
-            draw_organism(
-                screen=self.screen,
-                cell=cell,
-                position=position,
-                radius=radius,
-                selected=cell is self.selected_cell
-            )
-                
     def draw_map(self) -> None:
         pygame.draw.rect(self.screen, (10, 19, 26), self.map_area)
         rect = self.map_rect()
         self.screen.set_clip(self.map_area)
         visible = rect.clip(self.map_area)
         if visible:
-            self.blit_map(rect, visible)
+            screen_rivers = self.channels is not None and self.zoom >= 6
+            self.blit_map(rect, visible, screen_rivers)
+            if screen_rivers:
+                spacing = rect.width / self.config.width, rect.height / self.config.height
+                draw_projected_rivers(self.screen, self.channels, rect.topleft, spacing, self.channel_colour, visible)
 
-            if self.show_cells and self.mode is ViewMode.TERRAIN:
+            if self.show_cells:
                 self.draw_cells(rect)
         
         if self.mode is ViewMode.WIND:
             self.draw_wind(rect)
-        if self.selected is not None:
+        if self.selected is not None and self.selected_cell is None:
             x, y = self.selected
             marker = (round(rect.x + (x + 0.5) * rect.width / self.config.width),
                       round(rect.y + (y + 0.5) * rect.height / self.config.height))
@@ -442,10 +522,11 @@ class Viewer:
         self.screen.set_clip(None)
         pygame.draw.rect(self.screen, BORDER, self.map_area, 1)
 
-    def blit_map(self, rect: pygame.Rect, visible: pygame.Rect) -> None:
+    def blit_map(self, rect: pygame.Rect, visible: pygame.Rect, screen_rivers: bool = False) -> None:
         # Scale only the visible texture cells, with one source cell of filtering margin.
-        width, height = self.map_image.get_size()
-        crop = self.map_image.get_rect()
+        image = self.base_map_image if screen_rivers else self.map_image
+        width, height = image.get_size()
+        crop = image.get_rect()
         if visible != rect:
             crop.left = max(0, (visible.left - rect.left) * width // rect.width - 1)
             crop.top = max(0, (visible.top - rect.top) * height // rect.height - 1)
@@ -457,10 +538,10 @@ class Viewer:
         top = round(crop.top * rect.height / height)
         target_size = (max(1, round(crop.right * rect.width / width) - left),
                        max(1, round(crop.bottom * rect.height / height) - top))
-        key = crop, target_size
+        key = screen_rivers, crop, target_size
         if self.scale_key != key:
             scaler = pygame.transform.scale if self.mode is ViewMode.BIOME else pygame.transform.smoothscale
-            self.scaled_map = scaler(self.map_image.subsurface(crop), target_size)
+            self.scaled_map = scaler(image.subsurface(crop), target_size)
             self.scale_key = key
         self.screen.blit(self.scaled_map, (rect.left + left, rect.top + top))
 
@@ -496,7 +577,7 @@ class Viewer:
                 x = self.panel_x + self.ui_px(i * 94)
                 pygame.draw.rect(self.screen, color, (x, y + self.ui_px(5), self.ui_px(12), self.ui_px(12)),
                                  border_radius=2)
-                self.text(label, x + self.ui_px(18), y, color=SECONDARY)
+                self.panel_slot_text(label, x + self.ui_px(18), y, width=self.ui_px(74), color=SECONDARY)
             return
         if self.mode is ViewMode.WATERSHED:
             self.panel_text("Colors identify shared drainage outlets", 184, color=SECONDARY)
@@ -509,7 +590,7 @@ class Viewer:
                 top = y + self.ui_px((index // 3) * 23)
                 pygame.draw.rect(self.screen, color, (x, top + self.ui_px(4), self.ui_px(10), self.ui_px(10)),
                                  border_radius=2)
-                self.text(name, x + self.ui_px(14), top, color=SECONDARY)
+                self.panel_slot_text(name, x + self.ui_px(14), top, width=self.ui_px(78), color=SECONDARY)
             return
 
         if self.mode in ENVIRONMENT_RAMPS:
@@ -587,72 +668,28 @@ class Viewer:
         self.panel_text(f"{destination}{depth}", 411, color=SECONDARY)
 
 
-    def draw_cell_inspector(self) -> None:
-        """Display the properties of the selected organism."""
-
-        cell = self.selected_cell
-
-        if cell is None:
-            return
-
-        width = min(self.ui_px(270), self.map_area.width - self.ui_px(20))
-        height = self.ui_px(285)
-
-        if width <= 0:
-            return
-
-        rect = pygame.Rect(
-            self.map_area.left + self.ui_px(10),
-            self.map_area.bottom - height - self.ui_px(10),
-            width,
-            height
-        )
-
-        pygame.draw.rect(
-            self.screen, PANEL, rect, border_radius=self.ui_px(8)
-        )
-        pygame.draw.rect(
-            self.screen, ACCENT, rect, self.ui_px(1),
-            border_radius=self.ui_px(8)
-        )
-
-        x = rect.left + self.ui_px(14)
-        y = rect.top + self.ui_px(12)
-        line = self.ui_px(23)
-
-        self.text(
-            f"CELL #{cell.cell_id}",
-            x, y, font=self.label_font, color=ACCENT
-        )
-
-        y += line + self.ui_px(5)
-
-        details = (
-            f"Generation: {cell.generation}",
-            f"Position: ({cell.x:.2f}, {cell.y:.2f})",
-            f"Age: {cell.age:.2f}",
-            f"Status: {'Alive' if cell.is_alive else 'Dead'}",
-            f"Health: {cell.health:.2f}",
-            f"Energy: {cell.energy:.2f}",
-            f"Hydration: {cell.hydration:.2f}",
-            f"Nutrients: {cell.nutrients:.2f}",
-            f"Biomass: {cell.biomass:.2f}",
-            f"Waste: {cell.waste:.2f}",
-        )
-
-        for detail in details:
-            self.text(detail, x, y, color=TEXT)
-            y += line
-
+    def dim_map(self) -> None:
+        if self._scrim is None or self._scrim.get_size() != self.screen.get_size():
+            self._scrim = pygame.Surface(self.screen.get_size(), pygame.SRCALPHA)
+            self._scrim.fill((5, 12, 18, 174))
+        self.screen.blit(self._scrim, (0, 0))
 
     def draw(self) -> None:
+        self.validate_selection()
         px = self.ui_px
         self.screen.fill(BACKGROUND)
         self.text("AETHER", px(20), px(13), font=self.title_font)
-        self.text("Environment  /  v0.2.0", px(161), px(25), color=SECONDARY)
+        self.text("Genesis  /  Environment", px(161), px(25), color=SECONDARY)
         zoom = f"{self.zoom:.2f}×"
         self.text(zoom, self.map_area.right - self.body_font.size(zoom)[0], px(25), color=SECONDARY)
         self.draw_map()
+        legend = ("Cells hidden" if not self.show_cells else self._colour_scale.legend
+                  if self._colour_scale else "Inherited pigmentation")
+        if self.show_cells and self._colour_scale:
+            for index in range(8):
+                pygame.draw.rect(self.screen, RAMP[round(index * 255 / 7)], (px(20 + index * 5), px(56), px(5), px(4)))
+        self.text(legend, px(68 if self.show_cells and self._colour_scale else 20), px(47),
+                  font=self.label_font, color=SECONDARY)
         pygame.draw.rect(self.screen, PANEL, self.panel_area, border_radius=6)
         self.label("MAP LAYERS", 13)
         for group, button in self.tab_buttons.items():
@@ -682,9 +719,13 @@ class Viewer:
         self.button(self.world_button, "G  Configure", True)
         if self.world_editor is not None:
             self.world_editor.draw(self)
-        self.draw_cell_inspector()
-        if self.dashboard_open:
-            draw_population_dashboard(self.screen, self.cells)
+        elif self.dashboard_open:
+            self.dim_map()
+            self.dashboard.draw(self.screen, self.cells, self.ui_scale, self.population_key, self.selected_cell)
+        elif self.selected_cell is not None:
+            if self.microscope_open:
+                self.dim_map()
+            self.inspector.draw(self, self.selected_cell, self.microscope_open)
         pygame.display.flip()
 
     def draw_simulation(self) -> None:
@@ -695,28 +736,34 @@ class Viewer:
         self.button(self.sim_buttons["play"], "Play" if sim.paused else "Pause", not sim.paused)
         self.button(self.sim_buttons["step"], "Step", False)
         self.button(self.sim_buttons["slower"], "−", False)
-        self.text(f"{sim.speed:g}×", self.panel_x + self.ui_px(210), self.panel_area.top + self.ui_px(482))
+        self.panel_slot_text(f"{sim.speed:g}×", self.panel_x + self.ui_px(210),
+                             self.panel_area.top + self.ui_px(482), width=self.ui_px(36))
         self.button(self.sim_buttons["faster"], "+", False)
         self.panel_text(f"{self.frame_rate:.0f} FPS   ·   {self.tick_ms:.1f} ms/tick   ·   Tick {sim.tick:,}", 508, color=SECONDARY)
-        self.panel_text("Wheel zoom · Right drag · Click inspect", 529, color=SECONDARY)
-        self.panel_text("Home reset · F11 fullscreen · Esc quit", 548, color=SECONDARY)
+        self.panel_text("Wheel zoom · Right drag pan · F11 full", 529, color=SECONDARY)
+        self.panel_text("C Cells · D Stats · V Colour · A Motion", 548, font=self.label_font, color=SECONDARY)
 
 
-def run(config: WorldConfig) -> None:
+def run(config: WorldConfig, max_zoom: float = 16) -> None:
     pygame.display.init()
     pygame.font.init()
     try:
         screen = pygame.display.set_mode(WINDOW_SIZE, pygame.RESIZABLE)
         pygame.display.set_caption("AETHER — Environment")
-        viewer = Viewer(screen, config)
+        viewer = Viewer(screen, config, max_zoom=max_zoom)
         clock = pygame.time.Clock()
+        last_frame = None
         while True:
             elapsed = clock.tick(60) / 1000
-            for event in pygame.event.get():
+            events = pygame.event.get()
+            for event in events:
                 if not viewer.handle_event(event):
                     return
             viewer.frame_rate = clock.get_fps()
             viewer.advance(elapsed)
-            viewer.draw()
+            frame = viewer.population_key
+            if events or not viewer.environment.paused or frame != last_frame:
+                viewer.draw()
+                last_frame = frame
     finally:
         pygame.quit()
