@@ -20,6 +20,7 @@ from .palette import (BIOME_COLORS, DYNAMIC_MODES, ENVIRONMENT_RAMPS, ELEVATION_
 from .rivers import draw_rivers
 from .theme import ACCENT, BACKGROUND, BORDER, PANEL, SECONDARY, TEXT
 from .world_editor import WorldEditor
+from .organisms import draw_organism
 
 
 WINDOW_SIZE = (1080, 700)
@@ -272,11 +273,13 @@ class Viewer:
                 mouse_y - screen_y
             ).length()
 
-            hit_radius = max(
-                8,
-                cell.radius * min(scale_x, scale_y) + 5
+            visual_radius = max(
+                3,
+                round(cell.radius * min(scale_x, scale_y)),
+                round(3 * self.zoom)
             )
 
+            hit_radius = max(8, visual_radius + 3)
             if distance <= hit_radius and distance < nearest_distance:
                 nearest_cell = cell
                 nearest_distance = distance
@@ -381,45 +384,41 @@ class Viewer:
         scale_x = rect.width / self.space.width
         scale_y = rect.height / self.space.height
 
+        scale = min(scale_x, scale_y)
+
         for cell in self.cells:
 
             if not cell.is_alive:
                 continue
 
-            screen_x = int(rect.left + cell.x * scale_x)
-            screen_y = int(rect.top + cell.y * scale_y)
-
-            radius = max(
-                2,
-                round(cell.radius * min(scale_x, scale_y))
-            )
+            screen_x = round(rect.left + cell.x * scale_x)
+            screen_y = round(rect.top + cell.y * scale_y)
 
             position = (screen_x, screen_y)
 
-            # Outer membrane
-            pygame.draw.circle(
-                self.screen,
-                (10, 40, 45),
-                position,
-                radius + 1
+            # Visual magnification without changing physical size.
+            radius = max(
+                3,
+                round(cell.radius * scale),
+                round(3 * self.zoom)
             )
 
-            # Cell body
-            pygame.draw.circle(
-                self.screen,
-                (100, 255, 200),
-                position,
-                radius
-            )
+            # Skip organisms outside the visible map area.
+            margin = radius * 2 + 5
 
-            # Internal structure
-            if radius >= 4:
-                pygame.draw.circle(
-                    self.screen,
-                    (20, 125, 110),
-                    position,
-                    radius // 2
-                )
+            if not self.map_area.inflate(
+                margin * 2,
+                margin * 2
+            ).collidepoint(position):
+                continue
+
+            draw_organism(
+                screen=self.screen,
+                cell=cell,
+                position=position,
+                radius=radius,
+                selected=cell is self.selected_cell
+            )
                 
     def draw_map(self) -> None:
         pygame.draw.rect(self.screen, (10, 19, 26), self.map_area)

@@ -1,6 +1,6 @@
 """Version 1 archive schema and validation shared by save and load."""
 
-from dataclasses import dataclass, fields
+from dataclasses import asdict, dataclass, fields
 from hashlib import sha256
 from math import isfinite
 from numbers import Integral, Real
@@ -11,9 +11,10 @@ from aether.environment.simulation import Environment
 from aether.environment.space import Space
 from aether.environment.world import World
 from aether.organisms.cell import ProtoCell
+from aether.organisms.genome import Genome, G0
 
 
-VERSION = 1
+VERSION = 2
 MANIFEST = "manifest.json"
 MAX_METADATA_BYTES = 32 * 1024 * 1024
 MAX_POPULATION = 100_000
@@ -21,7 +22,15 @@ ARRAY_TYPES = {"nutrients": np.dtype("<f4"), "moisture": np.dtype("<f4"), "produ
                "lake_volume": np.dtype("<f8"), "lake_overflow": np.dtype("<f8"), "moisture_lake_mask": np.dtype("?")}
 RNG_TYPES = {cls.__name__: cls for cls in (np.random.PCG64, np.random.PCG64DXSM, np.random.MT19937,
                                            np.random.Philox, np.random.SFC64)}
-CELL_FIELDS = tuple(field.name for field in fields(ProtoCell))
+CELL_FIELDS = tuple(
+    field.name
+    for field in fields(ProtoCell)
+    if field.name != "genome"
+)
+
+GENOME_FIELDS = frozenset(
+    field.name for field in fields(Genome)
+)
 
 
 class SaveFormatError(ValueError):
@@ -45,45 +54,142 @@ def world_fingerprint(world: World) -> str:
     return checksum.hexdigest()
 
 
-def population_from_records(records: list, space: Space) -> list[ProtoCell]:
-    if not isinstance(records, list) or len(records) > MAX_POPULATION:
-        raise SaveFormatError(f"Population must have at most {MAX_POPULATION:,} cells")
-    population = []
-    identifiers = set()
-    for record in records:
-        if not isinstance(record, list) or len(record) != len(CELL_FIELDS):
-            raise SaveFormatError("Invalid ProtoCell record shape")
-        ident, generation, *values = record
-        if any(type(n) is not int or n < 0 for n in (ident, generation)) or ident in identifiers:
-            raise SaveFormatError("ProtoCell IDs and generations must be nonnegative integers with unique IDs")
-        if any(type(value) not in (int, float) or not -1e300 <= value <= 1e300 or not isfinite(value) for value in values):
-            raise SaveFormatError("ProtoCell attributes must be finite numbers")
-        if not space.contains(*values[:2]):
-            raise SaveFormatError("ProtoCell lies outside the physical world")
-        identifiers.add(ident)
-        population.append(ProtoCell(ident, generation, *map(float, values)))
-    return population
-
-
 def population_records(population, space: Space) -> list:
+
     records = []
+
     for cell in population:
+
         if not isinstance(cell, ProtoCell):
-            raise SaveFormatError("Population must contain ProtoCell objects")
+            raise SaveFormatError(
+                "Population must contain ProtoCell objects"
+            )
+
         record = []
+
+        # Serialize numerical attributes.
         for name in CELL_FIELDS:
+
             value = getattr(cell, name)
+
             if isinstance(value, Integral) and not isinstance(value, bool):
                 record.append(int(value))
+
             elif isinstance(value, Real) and not isinstance(value, bool):
                 record.append(float(value))
+
             else:
-                raise SaveFormatError(f"Invalid ProtoCell attribute: {name}")
+                raise SaveFormatError(
+                    f"Invalid ProtoCell attribute: {name}"
+                )
+
+        # Serialize genetic information.
+        if not isinstance(cell.genome, Genome):
+            raise SaveFormatError("Invalid ProtoCell genome")
+
+        record.append(asdict(cell.genome))
+
         records.append(record)
+
         if len(records) > MAX_POPULATION:
-            raise SaveFormatError(f"Population must have at most {MAX_POPULATION:,} cells")
+            raise SaveFormatError(
+                f"Population must have at most {MAX_POPULATION:,} cells"
+            )
+
     population_from_records(records, space)
+
     return records
+
+
+def population_from_records(
+    records: list,
+    space: Space,
+    version: int = VERSION,
+) -> list[ProtoCell]:
+
+    if not isinstance(records, list) or len(records) > MAX_POPULATION:
+        raise SaveFormatError("Invalid population records")
+
+    population = []
+    identifiers = set()
+
+    for record in records:
+
+        expected_length = len(CELL_FIELDS) + (1 if version == 2 else 0)
+
+        if not isinstance(record, list) or len(record) != expected_length:
+            raise SaveFormatError("Invalid ProtoCell record shape")
+
+        # Restore genetic information.
+        if version == 2:
+
+            genome_data = record[-1]
+
+            if (
+                not isinstance(genome_data, dict)
+                or set(genome_data) != GENOME_FIELDS
+            ):
+                raise SaveFormatError("Invalid genome structure")
+
+            try:
+                genome = Genome(**genome_data)
+
+            except (TypeError, ValueError, OverflowError) as error:
+                raise SaveFormatError(
+                    "Invalid genetic values"
+                ) from error
+
+            numeric_record = record[:-1]
+
+        elif version == 1:
+
+            # Legacy snapshots predate genetic information.
+            genome = G0
+            numeric_record = record
+
+        else:
+            raise SaveFormatError(
+                "Unsupported population format version"
+            )
+
+        ident, generation, *values = numeric_record
+
+        if (
+            any(type(n) is not int or n < 0 for n in (ident, generation))
+            or ident in identifiers
+        ):
+            raise SaveFormatError(
+                "ProtoCell IDs and generations must be "
+                "nonnegative integers with unique IDs"
+            )
+
+        if any(
+            type(value) not in (int, float)
+            or not -1e300 <= value <= 1e300
+            or not isfinite(value)
+            for value in values
+        ):
+            raise SaveFormatError(
+                "ProtoCell attributes must be finite numbers"
+            )
+
+        if not space.contains(*values[:2]):
+            raise SaveFormatError(
+                "ProtoCell lies outside the physical world"
+            )
+
+        identifiers.add(ident)
+
+        population.append(
+            ProtoCell(
+                ident,
+                generation,
+                *map(float, values),
+                genome=genome
+            )
+        )
+
+    return population
 
 
 def encode_generators(generators: dict[str, np.random.Generator]) -> dict:

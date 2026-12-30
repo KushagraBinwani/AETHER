@@ -41,7 +41,7 @@ def _read_manifest(archive: ZipFile) -> dict:
                               parse_constant=_invalid_constant)
     if not isinstance(metadata, dict) or type(metadata.get("format_version")) is not int:
         raise SaveFormatError("Missing or invalid snapshot format version")
-    if metadata["format_version"] != VERSION:
+    if metadata["format_version"] not in (1, VERSION):
         raise SaveFormatError(f"Unsupported snapshot format version {metadata['format_version']}")
     if set(metadata) != {"format_version", "configuration", "world_fingerprint", "clock", "population", "generators"}:
         raise SaveFormatError("Invalid snapshot metadata fields")
@@ -78,7 +78,11 @@ def load_simulation(path: str | Path) -> SimulationSnapshot:
             config = WorldConfig.from_mapping(metadata["configuration"])
             clock = metadata["clock"]
             validate_clock(clock)
-            population = population_from_records(metadata["population"], config.space)
+            population = population_from_records(
+                metadata["population"],
+                config.space,
+                version=metadata["format_version"]
+            )
             generators = decode_generators(metadata["generators"])
             world = generate_world(config)
             if metadata["world_fingerprint"] != world_fingerprint(world):

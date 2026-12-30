@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from aether.organisms.genome import Genome, G0
 
 
 @dataclass(slots=True)
@@ -26,6 +27,9 @@ class ProtoCell:
 
     # Lifetime
     age: float = 0.0
+
+    # Genetics
+    genome: Genome = G0
 
     @property
     def is_alive(self) -> bool:
