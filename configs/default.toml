@@ -92,6 +92,7 @@ thermal_span = 20.0
 
 [metabolism]
 nutrient_uptake = 0.48
+soil_release = 0.75
 water_uptake = 2.4
 water_loss = 1.15
 conversion_rate = 0.38

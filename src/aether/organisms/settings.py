@@ -60,6 +60,7 @@ class PhysiologyConfig:
 @dataclass(frozen=True, slots=True)
 class MetabolismConfig:
     nutrient_uptake: float = 0.48
+    soil_release: float = 0.75
     water_uptake: float = 2.4
     water_loss: float = 1.15
     conversion_rate: float = 0.38
