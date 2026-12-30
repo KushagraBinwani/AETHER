@@ -2,6 +2,8 @@
 """Read-only population dashboard for the AETHER viewer."""
 
 from statistics import fmean
+from colorsys import hsv_to_rgb
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 import pygame
@@ -53,6 +55,13 @@ def display_value(value: int | float | None) -> str:
     if value is None:
         return "—"
     return f"{value:.3f}" if isinstance(value, float) else str(value)
+
+
+@lru_cache(maxsize=8)
+def hue_bin_colours(count: int) -> tuple[tuple[int, int, int], ...]:
+    """Display each bin at its midpoint on the circular hue scale."""
+    return tuple(tuple(round(channel * 255) for channel in hsv_to_rgb((i + 0.5) / count, 0.67, 0.88))
+                 for i in range(count))
 
 
 class PopulationDashboard:
@@ -181,20 +190,29 @@ class PopulationDashboard:
                            round(357 * scale), round(148 * scale))
         pygame.draw.rect(screen, PANEL, plot, border_radius=4)
         maximum = max(1, max(data.counts))
+        hue = self.gene == "pigment_hue"
+        colours = hue_bin_colours(len(data.counts)) if hue else ((104, 170, 152),) * len(data.counts)
         for index, count in enumerate(data.counts):
             left = plot.x + index * plot.width // len(data.counts)
             right = plot.x + (index + 1) * plot.width // len(data.counts)
             height = round((plot.height - 3) * count / maximum)
             if count:
-                pygame.draw.rect(screen, (104, 170, 152), (left, plot.bottom - height, max(1, right - left - 1), height))
+                pygame.draw.rect(screen, colours[index], (left, plot.bottom - height, max(1, right - left - 1), height))
+            if hue:
+                pygame.draw.rect(screen, colours[index], (left, plot.bottom + round(4 * scale),
+                                                           right - left, max(1, round(4 * scale))))
         marker = plot.left + round(data.reference * (plot.width - 1))
-        pygame.draw.line(screen, (225, 182, 126), (marker, plot.top), (marker, plot.bottom - 1), max(1, round(2 * scale)))
-        text(label, "0", 300, 305, SECONDARY)
-        text(label, f"Peak bin {max(data.counts)} cells  ·  G0 {data.reference:.3f}", 364, 305, SECONDARY)
-        text(label, "1", 649, 305, SECONDARY)
+        endpoints = (marker, plot.top), (marker, plot.bottom - 1)
+        if hue:
+            pygame.draw.line(screen, BACKGROUND, *endpoints, max(3, round(4 * scale)))
+        pygame.draw.line(screen, TEXT if hue else (225, 182, 126), *endpoints, max(1, round(2 * scale)))
+        axis_y = 313 if hue else 305
+        text(label, "0", 300, axis_y, SECONDARY)
+        text(label, f"Peak bin {max(data.counts)} cells  ·  G0 {data.reference:.3f}", 364, axis_y, SECONDARY)
+        text(label, "1", 649, axis_y, SECONDARY)
         text(label, f"Mean {display_value(data.mean)}     SD {display_value(data.deviation)}     n = {data.size}", 299, 335)
         text(label, f"Min {display_value(data.minimum)}     Max {display_value(data.maximum)}", 299, 358)
-        if self.gene == "pigment_hue":
+        if hue:
             text(label, "Hue wraps at 1. Mean and SD are circular.", 299, 382, SECONDARY)
 
 
