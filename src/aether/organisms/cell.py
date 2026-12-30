@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from aether.organisms.genome import Genome, G0
+from aether.organisms.phenotype import Phenotype, express_genome
 
 
 @dataclass(slots=True)
@@ -30,6 +31,10 @@ class ProtoCell:
 
     # Genetics
     genome: Genome = G0
+
+    @property
+    def phenotype(self) -> Phenotype:
+        return express_genome(self.genome)
 
     @property
     def is_alive(self) -> bool:
