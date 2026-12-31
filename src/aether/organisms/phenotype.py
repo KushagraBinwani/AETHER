@@ -39,6 +39,10 @@ REFERENCE_WASTE_TOLERANCE = 10.0
 
 STORAGE_FRACTION = 1.0 - STRUCTURAL_FRACTION
 
+REFRENCE_SENSORY_RANGE = 3.0
+MIN_SENSORY_ACCURACY = 0.50
+MAX_SENSORY_ACCURACY = 1.00
+
 @dataclass(frozen=True, slots=True)
 class Phenotype:
 
@@ -67,6 +71,10 @@ class Phenotype:
     # Membrane characteristics
     membrane_permeability: float
     exchange_potential: float
+
+    # Sensory characteristics
+    sensory_range: float
+    sensory_accuracy: float
 
     # Physiological tolerance
     waste_tolerance: float
@@ -198,6 +206,16 @@ def express_genome(genome: Genome) -> Phenotype:
         )
     )
 
+    #Genetically determined sensory characteristics.
+    sensory_range = (
+        REFRENCE_SENSORY_RANGE * 2.0 ** (2.0 * (genome.sensory_range - 0.5))
+    )
+
+    sensory_accuracy = (
+        MIN_SENSORY_ACCURACY
+        + genome.sensory_accuracy * (MAX_SENSORY_ACCURACY - MIN_SENSORY_ACCURACY)
+    )
+
     return Phenotype(
         natural_diameter=natural_diameter,
         surface_area=surface_area,
@@ -226,4 +244,6 @@ def express_genome(genome: Genome) -> Phenotype:
         repair_efficiency=0.5 + genome.repair_efficiency,
         speed_factor=(0.5 + genome.movement_speed) / natural_diameter ** 0.5,
         travel_cost_factor=natural_biomass / (0.5 + genome.movement_efficiency),
+        sensory_range=sensory_range,
+        sensory_accuracy=sensory_accuracy
     )
