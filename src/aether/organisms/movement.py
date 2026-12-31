@@ -57,6 +57,61 @@ def _clearance(cell: ProtoCell, env: "Environment", ux: float, uy: float, limit:
     # Stop just inside the last valid tile, including for a half-open world edge.
     return max(0.0, crossing - min(dx, dy) * 1e-8), True
 
+def path_accessible(
+    cell: ProtoCell,
+    environment: "Environment",
+    target: tuple[float, float],
+) -> bool:
+    """Determine whether a straight path to a target is traversable."""
+
+    target_x, target_y = target
+
+    space = environment.world.space
+
+    if not space.contains(target_x, target_y):
+        return False
+
+    shape = environment.world.soil.ground.shape
+
+    start = space.grid_index(
+        cell.x,
+        cell.y,
+        shape,
+    )
+
+    end = space.grid_index(
+        target_x,
+        target_y,
+        shape,
+    )
+
+    if not environment.terrestrial(start):
+        return False
+
+    if not environment.terrestrial(end):
+        return False
+
+    dx = target_x - cell.x
+    dy = target_y - cell.y
+
+    distance = hypot(dx, dy)
+
+    if distance == 0.0:
+        return True
+
+    ux = dx / distance
+    uy = dy / distance
+
+    _, blocked = _clearance(
+        cell,
+        environment,
+        ux,
+        uy,
+        distance,
+        *start,
+    )
+
+    return not blocked
 
 def move(cell: ProtoCell, command: MotorCommand, env: "Environment", dt: float) -> Travel:
     nonnegative(dt)
