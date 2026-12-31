@@ -1,6 +1,6 @@
-"""Version 1 archive schema and validation shared by save and load."""
+"""Versioned archive schema and validation shared by save and load."""
 
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from hashlib import sha256
 from math import isfinite
 from numbers import Integral, Real
@@ -10,22 +10,25 @@ import numpy as np
 from aether.environment.simulation import Environment
 from aether.environment.space import Space
 from aether.environment.world import World
-from aether.organisms.cell import ProtoCell
+from aether.organisms.cell import Activity, ProtoCell
+from aether.organisms.physiology import calculate_physiology
+from aether.organisms.survival import CAUSES
 from aether.organisms.genome import Genome, G0
 
 
-VERSION = 2
+VERSION = 3
 MANIFEST = "manifest.json"
 MAX_METADATA_BYTES = 32 * 1024 * 1024
 MAX_POPULATION = 100_000
-ARRAY_TYPES = {"nutrients": np.dtype("<f4"), "moisture": np.dtype("<f4"), "productivity": np.dtype("<f4"),
+LEGACY_TYPES = {"nutrients": np.dtype("<f4"), "moisture": np.dtype("<f4"), "productivity": np.dtype("<f4"),
                "lake_volume": np.dtype("<f8"), "lake_overflow": np.dtype("<f8"), "moisture_lake_mask": np.dtype("?")}
+ARRAY_TYPES = {**LEGACY_TYPES, "nutrients": np.dtype("<f8"), "waste": np.dtype("<f8"), "overflow": np.dtype("<f8")}
 RNG_TYPES = {cls.__name__: cls for cls in (np.random.PCG64, np.random.PCG64DXSM, np.random.MT19937,
                                            np.random.Philox, np.random.SFC64)}
 CELL_FIELDS = tuple(
     field.name
     for field in fields(ProtoCell)
-    if field.name != "genome"
+    if field.name not in ("genome", "activity")
 )
 
 GENOME_FIELDS = frozenset(
@@ -52,6 +55,31 @@ def world_fingerprint(world: World) -> str:
                           (world.lakes.stage_volume, "<f8")):
         checksum.update(np.ascontiguousarray(values, dtype=dtype).tobytes())
     return checksum.hexdigest()
+
+
+def validate_biology(hours: float, attached: bool) -> None:
+    if type(hours) not in (int, float) or not 0 <= hours < 2**60 or type(attached) is not bool:
+        raise SaveFormatError("Invalid biological clock or attachment")
+
+
+def _activity(data: dict) -> Activity:
+    if not isinstance(data, dict) or set(data) != {f.name for f in fields(Activity)}:
+        raise SaveFormatError("Invalid activity fields")
+    for name, value in data.items():
+        if name in ("active", "blocked"):
+            valid = type(value) is bool
+        elif name == "death":
+            valid = isinstance(value, str) and (not value or value == "+".join(
+                cause for cause in CAUSES if cause in value.split("+")))
+        elif name == "event":
+            valid = type(value) is int and 0 <= value < 2**64
+        else:
+            lower = -1 if name == "turn" else 0
+            upper = 1 if name in ("turn", "throttle") else 1e12
+            valid = type(value) in (int, float) and lower <= value <= upper
+        if not valid:
+            raise SaveFormatError(f"Invalid cell activity: {name}")
+    return Activity(**data)
 
 
 def population_records(population, space: Space) -> list:
@@ -88,6 +116,9 @@ def population_records(population, space: Space) -> list:
             raise SaveFormatError("Invalid ProtoCell genome")
 
         record.append(asdict(cell.genome))
+        if not isinstance(cell.activity, Activity):
+            raise SaveFormatError("Invalid ProtoCell activity")
+        record.append(asdict(cell.activity))
 
         records.append(record)
 
@@ -115,14 +146,17 @@ def population_from_records(
 
     for record in records:
 
-        expected_length = len(CELL_FIELDS) + (1 if version == 2 else 0)
+        expected_length = len(CELL_FIELDS) + version - 1
 
         if not isinstance(record, list) or len(record) != expected_length:
             raise SaveFormatError("Invalid ProtoCell record shape")
 
         # Restore genetic information.
-        if version == 2:
-
+        activity = Activity()
+        if version == 3:
+            activity = _activity(record[-1])
+            record = record[:-1]
+        if version in (2, 3):
             genome_data = record[-1]
 
             if (
@@ -180,14 +214,22 @@ def population_from_records(
 
         identifiers.add(ident)
 
-        population.append(
-            ProtoCell(
-                ident,
-                generation,
-                *map(float, values),
-                genome=genome
-            )
-        )
+        cell = ProtoCell(ident, generation, *map(float, values), genome=genome, activity=activity)
+        if activity.death and cell.is_alive:
+            raise SaveFormatError("Living cell has a death record")
+        # Pre-phenotype v2 founders used fixed reserves for every genome.
+        if version == 2 and (cell.age, cell.energy, cell.hydration, cell.nutrients, cell.waste,
+                             cell.diameter, cell.biomass) == (0, 50, 80, 10, 0, 1, 1) and genome != G0:
+            p = cell.phenotype
+            cell.diameter, cell.biomass = p.natural_diameter, p.natural_biomass
+            cell.energy, cell.hydration = .5 * p.energy_capacity, .8 * p.water_capacity
+            cell.nutrients = .5 * p.nutrient_capacity
+        try:
+            # Legacy corpses may have negative health. Preserve that exact historical value.
+            calculate_physiology(cell if cell.health >= 0 else replace(cell, health=0))
+        except ValueError as error:
+            raise SaveFormatError(f"Invalid reserves for cell {ident}") from error
+        population.append(cell)
 
     return population
 
@@ -266,7 +308,8 @@ def validate_clock(clock: dict) -> None:
 
 
 def state_arrays(environment: Environment) -> dict[str, np.ndarray]:
-    return {"nutrients": environment.resources.nutrients, "moisture": environment.resources.moisture,
+    return {"waste": environment.waste, "overflow": environment.overflow,
+            "nutrients": environment.resources.nutrients, "moisture": environment.resources.moisture,
             "productivity": environment.resources.productivity, "lake_volume": environment.lakes.volume,
             "lake_overflow": environment.lakes.overflow, "moisture_lake_mask": environment.moisture_lake_mask}
 
@@ -274,7 +317,8 @@ def state_arrays(environment: Environment) -> dict[str, np.ndarray]:
 def array_shapes(world: World) -> dict:
     grid = world.terrain.elevation.shape
     basins = world.lakes.capacity.shape
-    return {"nutrients": grid, "moisture": grid, "productivity": grid, "lake_volume": basins,
+    return {"waste": grid, "overflow": grid,
+            "nutrients": grid, "moisture": grid, "productivity": grid, "lake_volume": basins,
             "lake_overflow": basins, "moisture_lake_mask": world.lakes.footprint.shape}
 
 

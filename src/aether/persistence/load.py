@@ -15,7 +15,7 @@ from aether.environment.world import generate_world
 
 from .schema import (ARRAY_TYPES, MANIFEST, MAX_METADATA_BYTES, VERSION, SaveFormatError, SimulationSnapshot,
                      array_shapes, decode_generators, population_from_records, validate_arrays, validate_clock,
-                     world_fingerprint)
+                     LEGACY_TYPES, validate_biology, world_fingerprint)
 
 
 def _unique_keys(pairs):
@@ -30,9 +30,8 @@ def _invalid_constant(value):
 
 
 def _read_manifest(archive: ZipFile) -> dict:
-    expected = {MANIFEST, *(f"{name}.npy" for name in ARRAY_TYPES)}
     names = archive.namelist()
-    if len(names) != len(expected) or set(names) != expected:
+    if names.count(MANIFEST) != 1:
         raise SaveFormatError("Unexpected, missing or duplicate archive entries")
     if archive.getinfo(MANIFEST).file_size > MAX_METADATA_BYTES:
         raise SaveFormatError("Snapshot metadata is too large")
@@ -41,15 +40,22 @@ def _read_manifest(archive: ZipFile) -> dict:
                               parse_constant=_invalid_constant)
     if not isinstance(metadata, dict) or type(metadata.get("format_version")) is not int:
         raise SaveFormatError("Missing or invalid snapshot format version")
-    if metadata["format_version"] not in (1, VERSION):
+    if metadata["format_version"] not in (1, 2, VERSION):
         raise SaveFormatError(f"Unsupported snapshot format version {metadata['format_version']}")
-    if set(metadata) != {"format_version", "configuration", "world_fingerprint", "clock", "population", "generators"}:
+    keys = {"format_version", "configuration", "world_fingerprint", "clock", "population", "generators"}
+    types = LEGACY_TYPES
+    if metadata["format_version"] == VERSION:
+        keys.update(("attached", "biological_hours"))
+        types = ARRAY_TYPES
+    expected = {MANIFEST, *(f"{name}.npy" for name in types)}
+    if len(names) != len(expected) or set(names) != expected:
+        raise SaveFormatError("Unexpected, missing or duplicate archive entries")
+    if set(metadata) != keys:
         raise SaveFormatError("Invalid snapshot metadata fields")
     return metadata
 
 
-def _read_array(archive: ZipFile, name: str, shape: tuple[int, ...]) -> np.ndarray:
-    dtype = ARRAY_TYPES[name]
+def _read_array(archive: ZipFile, name: str, shape: tuple[int, ...], dtype: np.dtype) -> np.ndarray:
     size = prod(shape) * dtype.itemsize
     filename = f"{name}.npy"
     if not size <= archive.getinfo(filename).file_size <= size + 4096:
@@ -87,13 +93,26 @@ def load_simulation(path: str | Path) -> SimulationSnapshot:
             world = generate_world(config)
             if metadata["world_fingerprint"] != world_fingerprint(world):
                 raise SaveFormatError("Snapshot terrain or environment differs from the regenerated world")
-            arrays = {name: _read_array(archive, name, shape) for name, shape in array_shapes(world).items()}
+            legacy = metadata["format_version"] < VERSION
+            types = LEGACY_TYPES if legacy else ARRAY_TYPES
+            shapes = array_shapes(world)
+            arrays = {name: _read_array(archive, name, shapes[name], dtype) for name, dtype in types.items()}
+            if legacy:
+                arrays["nutrients"] = arrays["nutrients"].astype(np.float64)
+                arrays["waste"] = np.zeros(shapes["waste"])
+                arrays["overflow"] = np.zeros(shapes["overflow"])
+            hours = metadata.get("biological_hours", 0.0)
+            attached = metadata.get("attached", True)
+            validate_biology(hours, attached)
     except SaveFormatError:
         raise
-    except (BadZipFile, EOFError, ValueError, TypeError, RuntimeError, StructError, CompressionError) as error:
+    except (BadZipFile, EOFError, ValueError, TypeError, OverflowError, RuntimeError, StructError, CompressionError) as error:
         raise SaveFormatError(f"Invalid simulation snapshot: {error}") from error
 
-    environment = Environment(world, config)
+    environment = Environment(world, config, population if attached else None)
+    environment.biological_hours = hours
+    environment.waste = arrays["waste"]
+    environment.overflow = arrays["overflow"]
     validate_arrays(arrays, environment)
     environment.resources.nutrients = arrays["nutrients"]
     environment.resources.moisture = arrays["moisture"]

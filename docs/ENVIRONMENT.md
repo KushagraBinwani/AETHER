@@ -23,7 +23,7 @@ Uniform runoff counts one unit per non-ocean cell. With `runoff_mode = "climate"
 
 Soil fertility and retention are static 0–1 indices. Gentle terrain retains more water and soil. Fertility also uses the annual climate balance and freshwater proximity. Carrying capacity is in abstract nutrient units per ground cell and scales with fertility. Ocean, lake, and river cells carry no soil nutrients.
 
-The fixed-step environment owns dynamic 0–1 moisture and productivity fields and a nutrient stock in abstract units. Moisture relaxes toward a target set by water supply, evaporation, freshwater and retention. Productivity combines fertility with temperature, light and local moisture. Regeneration approaches cell capacity, and conservative diffusion exchanges stock between adjacent ground cells. The `[resources]` rates are per simulated day. No organisms consume these stocks.
+The fixed-step environment owns dynamic 0–1 moisture and productivity fields and a nutrient stock in abstract units. Moisture relaxes toward a target set by water supply, evaporation, freshwater and retention. Productivity combines fertility with temperature, light and local moisture. Regeneration approaches cell capacity, and conservative diffusion exchanges stock between adjacent ground cells. The `[resources]` rates are per simulated day. Genesis consumes stock after this phase. See [Resource accounting](RESOURCE_ACCOUNTING.md).
 
 ## Habitat classification
 

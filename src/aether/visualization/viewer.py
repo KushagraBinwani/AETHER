@@ -1,5 +1,6 @@
 """Interactive Pygame geography viewer."""
 
+from collections import deque
 from dataclasses import replace
 from random import randrange
 from time import perf_counter
@@ -10,9 +11,7 @@ import pygame
 from aether.environment.biomes import BIOME_NAMES
 from aether.environment.config import WorldConfig
 from aether.environment.simulation import Environment
-from aether.environment.world import generate_world
 from aether.organisms.cell import ProtoCell
-from aether.organisms.population import generate_population
 
 from .cell_colours import COLOUR_MODES, RAMP, build_colour_scale
 from .cell_inspector import CellInspector
@@ -34,7 +33,8 @@ LAYERS = {
     "Geography": tuple(ViewMode)[:8],
     "Climate": (ViewMode.TEMPERATURE, ViewMode.RAINFALL, ViewMode.WIND, ViewMode.SUNLIGHT,
                 ViewMode.HUMIDITY, ViewMode.EVAPORATION),
-    "Habitat": (ViewMode.BIOME, ViewMode.FERTILITY, ViewMode.NUTRIENTS, ViewMode.PRODUCTIVITY, ViewMode.MOISTURE),
+    "Habitat": (ViewMode.BIOME, ViewMode.FERTILITY, ViewMode.NUTRIENTS, ViewMode.PRODUCTIVITY,
+                ViewMode.MOISTURE, ViewMode.WASTE),
 }
 
 
@@ -44,6 +44,8 @@ class Viewer:
         self.config = config
         self.show_cells = True
         self.animate_cells = True
+        self.show_trail = False
+        self.trail = deque(maxlen=48)
         self.max_zoom = max_zoom
         self.dashboard_open = False
         self.dashboard = PopulationDashboard()
@@ -119,11 +121,13 @@ class Viewer:
 
     @property
     def cells(self) -> list[ProtoCell]:
-        return self._cells
+        return self.environment.population
 
     @cells.setter
     def cells(self, cells: list[ProtoCell]) -> None:
-        self._cells = cells
+        self.environment.population = cells
+        self.follow = False
+        self.trail.clear()
         self.selected_cell = None
         self.microscope_open = False
         self.inspector.reset()
@@ -156,6 +160,8 @@ class Viewer:
         else:
             self.selected_cell = None
             self.selected = None
+            self.follow = False
+            self.trail.clear()
 
     def validate_selection(self) -> None:
         if self.selected_cell is None:
@@ -168,6 +174,8 @@ class Viewer:
             self.selected_cell = None
             self.selected = None
             self.microscope_open = False
+            self.follow = False
+            self.trail.clear()
             self.inspector.reset()
 
     def ui_px(self, value: int) -> int:
@@ -188,19 +196,21 @@ class Viewer:
         self.update_layout()
 
     def reset_view(self) -> None:
+        self.follow = False
         self.zoom = 1.0
         self.pan = pygame.Vector2()
 
     def generate(self) -> None:
-        self.world = generate_world(self.config)
+        self.attach_environment(Environment.founded(self.config))
+
+    def attach_environment(self, environment: Environment) -> None:
+        """Install a newly generated or restored simulation and invalidate display caches."""
+        self.environment = environment
+        self.config = environment.config
+        self.world = environment.world
         self.space = self.world.space
-        self.environment = Environment(self.world, self.config)
-        self.cells = generate_population(
-            ground=self.world.soil.ground,
-            space=self.space,
-            seed=self.config.seed,
-            count=500
-        )
+        self.cells = environment.population
+        self.clamp_pan()
         terrain, water = self.world.terrain, self.world.hydrology
         self.mean_elevation = terrain.elevation.mean()
         self.peak_slope = terrain.slope.max()
@@ -271,6 +281,7 @@ class Viewer:
         steps = self.environment.advance(seconds)
         if steps:
             self.tick_ms = (perf_counter() - start) * 1000 / steps
+            self.track_selection()
         self.refresh_delay -= seconds
         field_changed = self.mode in DYNAMIC_MODES and self.map_tick != self.environment.tick
         lake_map_changed = self.mode in LAKE_MODES and self.map_lake_revision != self.environment.lake_revision
@@ -285,6 +296,7 @@ class Viewer:
             self.environment.paused = True
             start = perf_counter()
             self.environment.step()
+            self.track_selection()
             self.tick_ms = (perf_counter() - start) * 1000
             self.update_water_summary()
             lake_map_changed = self.mode in LAKE_MODES and self.map_lake_revision != self.environment.lake_revision
@@ -335,12 +347,29 @@ class Viewer:
             cell = self.cell_projection().pick(self.cells, position)
         if cell is not self.selected_cell:
             self.inspector.reset()
+            self.trail.clear()
         self.selected_cell = cell
+        if cell is None:
+            self.follow = False
         if cell is not None:
             y, x = self.space.grid_index(*cell.position, self.world.terrain.elevation.shape)
             self.selected = (x, y)
         else:
             self.select(position)
+
+    def track_selection(self) -> None:
+        cell = self.selected_cell
+        if cell is None:
+            return
+        y, x = self.space.grid_index(*cell.position, self.world.terrain.elevation.shape)
+        self.selected = (x, y)
+        if self.show_trail and (not self.trail or self.trail[-1] != cell.position):
+            self.trail.append(cell.position)
+        if self.follow:
+            # Centre in the unobscured portion of the map, clamped to the world.
+            offset = self.inspector.layout(self).panel.width / (2 * self.map_scale())
+            self.pan.update(self.space.width / 2 - cell.x - offset, self.space.height / 2 - cell.y)
+            self.clamp_pan()
 
     def zoom_at(self, position: tuple[int, int], steps: int) -> None:
         previous_scale = self.map_scale()
@@ -402,6 +431,13 @@ class Viewer:
                 self.dashboard_open = True
             elif event.key == pygame.K_m:
                 self.toggle_microscope()
+            elif event.key == pygame.K_f and self.selected_cell is not None:
+                self.follow = not self.follow
+                self.track_selection()
+            elif event.key == pygame.K_t and self.selected_cell is not None:
+                self.show_trail = not self.show_trail
+                self.trail.clear()
+                self.track_selection()
             elif event.key == pygame.K_a:
                 self.animate_cells = not self.animate_cells
             elif event.key == pygame.K_v:
@@ -428,6 +464,7 @@ class Viewer:
                 if event.button == 1:
                     self.select_cell(event.pos)
                 elif event.button in (2, 3):
+                    self.follow = False
                     self.drag_button = event.button
             elif event.button == 1:
                 if self.regenerate_button.collidepoint(event.pos):
@@ -494,6 +531,10 @@ class Viewer:
         scene = key, tuple(rect), tuple(self.map_area), self.space, projection.minimum
         colour_for = self._colour_scale.colour if self._colour_scale else cell_colour
         self.cell_layer.prepare(scene, self.cells, projection, self.map_area, colour_for)
+        if self.selected_cell and self.show_trail and len(self.trail) > 1:
+            points = [(rect.x + x * projection.sx, rect.y + y * projection.sy) for x, y in self.trail]
+            pygame.draw.lines(self.screen, BACKGROUND, False, points, 3)
+            pygame.draw.aalines(self.screen, ACCENT, False, points)
         self.cell_layer.draw(self.screen, self.cell_phase, self.selected_cell, projection, self.map_area)
 
     def draw_map(self) -> None:
@@ -605,6 +646,7 @@ class Viewer:
                 ViewMode.FERTILITY: "Soil fertility  0  →  1",
                 ViewMode.NUTRIENTS: f"0  →  {self.config.resources.carrying_capacity:g} units/SU²",
                 ViewMode.PRODUCTIVITY: "Relative productivity  0  →  1",
+                ViewMode.WASTE: "Expelled waste  0  →  3+ units/SU²",
             }[self.mode]
         else:
             colors, label = {
@@ -644,7 +686,10 @@ class Viewer:
             self.panel_text(f"Soil moisture {resources.moisture[cell]:.2f}   Retention {soil.retention[cell]:.2f}", 352)
             self.panel_text(f"Fertility {soil.fertility[cell]:.2f}   Productivity {resources.productivity[cell]:.2f}", 371)
             self.panel_text(f"Nutrients {resources.nutrients[cell]:.1f} / {soil.capacity[cell]:.1f} units", 390)
-            self.panel_text("Habitat potential from climate normals", 409, color=SECONDARY)
+            if self.mode == ViewMode.WASTE:
+                self.panel_text(f"Waste {self.environment.waste[cell]:.3g}   Overflow {self.environment.overflow[cell]:.3g} units", 409)
+            else:
+                self.panel_text("Habitat potential from climate normals", 409, color=SECONDARY)
             return
         lake_id = self.environment.lake_id[cell]
         if water.ocean[cell]:
@@ -676,6 +721,7 @@ class Viewer:
 
     def draw(self) -> None:
         self.validate_selection()
+        self.track_selection()
         px = self.ui_px
         self.screen.fill(BACKGROUND)
         self.text("AETHER", px(20), px(13), font=self.title_font)

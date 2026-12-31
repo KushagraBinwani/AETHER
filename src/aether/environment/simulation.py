@@ -1,18 +1,36 @@
-"""Fixed-step environmental updates over precomputed world fields."""
+"""Fixed-step environmental and biological updates over precomputed world fields."""
 
 from dataclasses import replace
 
 import numpy as np
 
+from aether.organisms.accounting import Ledger
+from aether.organisms.biology import advance_biology
+from aether.organisms.cell import ProtoCell
+from aether.organisms.population import generate_population
+
 from .config import WorldConfig
 from .hydrology import Hydrology, freshwater_moisture
 from .resources import initialize_resources, update_resources
 from .seasons import WeatherDrivers
-from .world import World
+from .world import World, generate_world
 
 
 class Environment:
-    def __init__(self, world: World, config: WorldConfig) -> None:
+    @classmethod
+    def founded(cls, config: WorldConfig) -> "Environment":
+        """Generate a world and attach its seeded founders to the clock."""
+        world = generate_world(config)
+        cells = generate_population(world.soil.ground, world.space, config.seed,
+                                    config.biology.initial_population, config.genetics.diversity)
+        return cls(world, config, cells)
+
+    def __init__(self, world: World, config: WorldConfig, population: list[ProtoCell] | None = None) -> None:
+        self.population = population if population is not None else []
+        self.biological_hours = 0.0
+        self.ledger = Ledger()
+        self.waste = np.zeros_like(world.soil.capacity, dtype=np.float64)
+        self.overflow = np.zeros_like(self.waste)
         self.world = world
         self.config = config
         self.spacing = world.space.grid_spacing(world.terrain.elevation.shape)
@@ -33,6 +51,8 @@ class Environment:
         self._visible_depths = self._lake_depths.copy()
         self.weather = self.drivers.at(config.climate, config.clock, self.days)
         self.resources = initialize_resources(world.soil, world.hydrology, world.climate, config.resources)
+        # Float64 stock resolves fractional cell transfers on ordinary soil tiles.
+        self.resources.nutrients = self.resources.nutrients.astype(np.float64)
         self._update_resources(0)
 
     @property
@@ -50,7 +70,16 @@ class Environment:
         year = self.config.clock.year_days
         return ("N. spring", "N. summer", "N. autumn", "N. winter")[int((self.days % year) * 4 / year)]
 
+    def terrestrial(self, tile: tuple[int, int]) -> bool:
+        """Static soil excludes ocean, channels and initial lake beds. Rising lakes also block it."""
+        return bool(self.world.soil.ground[tile] and not self.lake_id[tile])
+
     def step(self) -> None:
+        self.step_environment()
+        self.ledger = advance_biology(self)
+
+    def step_environment(self) -> None:
+        """Abiotic phase, exposed separately for balance checks and timing."""
         self.tick += 1
         self.weather = self.drivers.at(self.config.climate, self.config.clock, self.days)
         self._update_lakes()

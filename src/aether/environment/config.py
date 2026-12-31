@@ -5,6 +5,9 @@ from math import isfinite
 from pathlib import Path
 import tomllib
 
+from aether.organisms.settings import (BiologyConfig, ExcretionConfig, GeneticsConfig, MetabolismConfig,
+                                       MovementConfig, PhysiologyConfig)
+
 from .settings import BiomeConfig, ClimateConfig, ClockConfig, ResourceConfig, in_range
 from .space import Space
 
@@ -39,7 +42,9 @@ class HydrologyConfig:
 
 
 SECTIONS = {"hydrology": HydrologyConfig, "climate": ClimateConfig, "resources": ResourceConfig,
-            "biomes": BiomeConfig, "clock": ClockConfig, "space": Space}
+            "biomes": BiomeConfig, "clock": ClockConfig, "space": Space,
+            "genetics": GeneticsConfig, "biology": BiologyConfig, "physiology": PhysiologyConfig,
+            "metabolism": MetabolismConfig, "excretion": ExcretionConfig, "movement": MovementConfig}
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +63,12 @@ class WorldConfig:
     biomes: BiomeConfig = field(default_factory=BiomeConfig, kw_only=True)
     clock: ClockConfig = field(default_factory=ClockConfig, kw_only=True)
     space: Space = field(default_factory=Space, kw_only=True)
+    genetics: GeneticsConfig = field(default_factory=GeneticsConfig, kw_only=True)
+    biology: BiologyConfig = field(default_factory=BiologyConfig, kw_only=True)
+    physiology: PhysiologyConfig = field(default_factory=PhysiologyConfig, kw_only=True)
+    metabolism: MetabolismConfig = field(default_factory=MetabolismConfig, kw_only=True)
+    excretion: ExcretionConfig = field(default_factory=ExcretionConfig, kw_only=True)
+    movement: MovementConfig = field(default_factory=MovementConfig, kw_only=True)
 
     def __post_init__(self) -> None:
         for name, minimum in (("width", 2), ("height", 2), ("seed", 0), ("octaves", 1)):

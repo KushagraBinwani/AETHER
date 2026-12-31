@@ -28,7 +28,7 @@ The command-line interface is implemented in `__main__.py`. `--config` and `--pr
 | --- | --- |
 | **Geography** | Terrain, Elevation, Slope, Water, Flow, Watersheds, Soil moisture, Lake depth |
 | **Climate** | Temperature, Rainfall, Wind, Sunlight, Humidity, Evaporation |
-| **Habitat** | Biomes, Soil fertility, Nutrients, Productivity, Soil moisture |
+| **Habitat** | Biomes, Soil fertility, Nutrients, Productivity, Soil moisture, Waste |
 
 `palette.py` defines `ViewMode`, color ramps, and `map_pixels`, which converts world fields into an RGB NumPy array. Some layers use current `Environment` values when available (for example, dynamic moisture, nutrients, weather, and productivity); static climate and geography layers come from the generated `World`.
 
@@ -73,7 +73,7 @@ The river renderer uses the hydrology downstream graph and flow accumulation to 
 
 ## Cell overlay scope
 
-The viewer creates a seeded population through `generate_population` whenever a world is generated. Press `C` to toggle its overlay while viewing the Terrain layer. Only living cells are drawn. The overlay visualizes the current `ProtoCell` positions; it does not imply that movement, metabolism, reproduction, or other cell behaviours are simulated.
+The viewer calls `Environment.founded` and displays living cells at their current positions. Press `C` for visibility. Select a cell and press `F` to follow, or `T` for a bounded trail. Both actions affect only the display. The Physiology tab shows measured rates from the latest biological substep. See the [biology guide](../../../docs/GENESIS_BIOLOGY_LEARNING_GUIDE.md).
 
 ## Architecture boundary
 
