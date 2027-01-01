@@ -1,14 +1,20 @@
+"""Deterministic biological and neural founder generation."""
+
 import numpy as np
 
 from aether.environment.space import Space
+
 from aether.organisms.cell import ProtoCell
 from aether.organisms.genome import generate_founder_genomes
 from aether.organisms.phenotype import express_genome
 
-# Initial resource saturation of founding organisms.
+from aether.neural.founders import generate_neural_founder
+
+
 INITIAL_ENERGY_FRACTION = 0.50
 INITIAL_HYDRATION_FRACTION = 0.80
 INITIAL_NUTRIENT_FRACTION = 0.50
+
 
 def generate_population(
     ground: np.ndarray,
@@ -18,7 +24,7 @@ def generate_population(
     diversity: float = 1.0,
 ) -> list[ProtoCell]:
 
-    # Dedicated random stream for spatial placement.
+    # Independent spatial placement stream.
     rng = np.random.default_rng([seed, 301])
 
     sites = np.flatnonzero(ground)
@@ -26,14 +32,14 @@ def generate_population(
     selected = rng.choice(
         sites,
         size=min(count, len(sites)),
-        replace=False
+        replace=False,
     )
 
-    # Independent genetic generation.
+    # Independent biological genetic generation.
     genomes = generate_founder_genomes(
         seed=seed,
         count=len(selected),
-        diversity=diversity
+        diversity=diversity,
     )
 
     rows, columns = ground.shape
@@ -41,13 +47,21 @@ def generate_population(
     cells = []
 
     for cell_id, site in enumerate(selected, start=1):
+
         row, column = divmod(int(site), columns)
 
         x = (column + rng.random()) * space.width / columns
         y = (row + rng.random()) * space.height / rows
 
+        # Biological inheritance
         genome = genomes[cell_id - 1]
         phenotype = express_genome(genome)
+
+        # Neural inheritance
+        neural_founder = generate_neural_founder(
+            seed=seed,
+            cell_id=cell_id,
+        )
 
         cell = ProtoCell(
             cell_id=cell_id,
@@ -58,8 +72,12 @@ def generate_population(
             y=y,
             orientation=rng.uniform(0, 2 * np.pi),
 
-            # Genetics
+            # Biological genetics
             genome=genome,
+
+            # Neural genetics
+            neural_genome=neural_founder.genome,
+            founder_profile=neural_founder.profile,
 
             # Morphology
             diameter=phenotype.natural_diameter,

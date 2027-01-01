@@ -66,7 +66,13 @@ def test_old_archives_have_explicit_initial_state(tmp_path, version):
         for key in ("biology", "metabolism", "genetics", "excretion", "movement", "physiology"):
             del meta["configuration"][key]
         for record in meta["population"]:
+            # Remove V4 neural information.
+            del record[-3]
+
+            # Remove V3 biological activity.
             del record[-1]
+
+            # Remove V2 biological genetics.
             if version == 1:
                 del record[-1]
             record[5:10] = [1, 50, 80, 10, 1]

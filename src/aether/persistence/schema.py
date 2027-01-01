@@ -4,6 +4,8 @@ from dataclasses import asdict, dataclass, fields, replace
 from hashlib import sha256
 from math import isfinite
 from numbers import Integral, Real
+from aether.neural.neural_genome import NeuralGenome
+from aether.neural.founders import FounderProfile
 
 import numpy as np
 
@@ -16,7 +18,7 @@ from aether.organisms.survival import CAUSES
 from aether.organisms.genome import Genome, G0
 
 
-VERSION = 3
+VERSION = 4
 MANIFEST = "manifest.json"
 MAX_METADATA_BYTES = 32 * 1024 * 1024
 MAX_POPULATION = 100_000
@@ -28,7 +30,13 @@ RNG_TYPES = {cls.__name__: cls for cls in (np.random.PCG64, np.random.PCG64DXSM,
 CELL_FIELDS = tuple(
     field.name
     for field in fields(ProtoCell)
-    if field.name not in ("genome", "activity")
+    if field.name not in (
+        "genome",
+        "activity",
+        "neural_genome",
+        "founder_profile",
+        "_brain",
+    )
 )
 
 GENOME_FIELDS = frozenset(
@@ -81,6 +89,88 @@ def _activity(data: dict) -> Activity:
             raise SaveFormatError(f"Invalid cell activity: {name}")
     return Activity(**data)
 
+def neural_record(cell: ProtoCell) -> dict:
+    """Serialize inherited neural information."""
+
+    genome = cell.neural_genome
+    profile = cell.founder_profile
+
+    if genome is not None and not isinstance(
+        genome, NeuralGenome
+    ):
+        raise SaveFormatError("Invalid neural genome")
+
+    if profile is not None and not isinstance(
+        profile, FounderProfile
+    ):
+        raise SaveFormatError("Invalid founder profile")
+
+    if profile is not None and genome is None:
+        raise SaveFormatError(
+            "Founder profile requires a neural genome"
+        )
+
+    return {
+        "parameters": (
+            list(genome.flatten())
+            if genome is not None
+            else None
+        ),
+        "founder_profile": (
+            asdict(profile)
+            if profile is not None
+            else None
+        ),
+    }
+
+
+def restore_neural_record(
+    data: dict,
+) -> tuple[NeuralGenome | None, FounderProfile | None]:
+    """Validate and reconstruct inherited neural information."""
+
+    if not isinstance(data, dict) or set(data) != {
+        "parameters",
+        "founder_profile",
+    }:
+        raise SaveFormatError("Invalid neural record")
+
+    parameters = data["parameters"]
+    profile_data = data["founder_profile"]
+
+    genome = None
+    profile = None
+
+    try:
+        if parameters is not None:
+            if not isinstance(parameters, list):
+                raise TypeError(
+                    "Neural parameters must be a list"
+                )
+
+            genome = NeuralGenome.from_flat(
+                tuple(parameters)
+            )
+
+        if profile_data is not None:
+            if not isinstance(profile_data, dict):
+                raise TypeError(
+                    "Founder profile must be a dictionary"
+                )
+
+            if genome is None:
+                raise ValueError(
+                    "Founder profile requires a neural genome"
+                )
+
+            profile = FounderProfile(**profile_data)
+
+    except (TypeError, ValueError, OverflowError) as error:
+        raise SaveFormatError(
+            "Invalid neural genome or founder profile"
+        ) from error
+
+    return genome, profile
 
 def population_records(population, space: Space) -> list:
 
@@ -115,6 +205,7 @@ def population_records(population, space: Space) -> list:
         if not isinstance(cell.genome, Genome):
             raise SaveFormatError("Invalid ProtoCell genome")
 
+        record.append(neural_record(cell))
         record.append(asdict(cell.genome))
         if not isinstance(cell.activity, Activity):
             raise SaveFormatError("Invalid ProtoCell activity")
@@ -151,12 +242,26 @@ def population_from_records(
         if not isinstance(record, list) or len(record) != expected_length:
             raise SaveFormatError("Invalid ProtoCell record shape")
 
-        # Restore genetic information.
+        # Restore biological activity.
         activity = Activity()
-        if version == 3:
+
+        neural_genome = None
+        founder_profile = None
+
+        if version in (3, 4):
             activity = _activity(record[-1])
             record = record[:-1]
-        if version in (2, 3):
+
+        # Restore neural genetics.
+        if version == 4:
+            neural_genome, founder_profile = (
+                restore_neural_record(record[-2])
+            )
+
+            record = record[:-2] + record[-1:]
+
+        # Restore biological genetics.
+        if version in (2, 3, 4):
             genome_data = record[-1]
 
             if (
@@ -214,7 +319,15 @@ def population_from_records(
 
         identifiers.add(ident)
 
-        cell = ProtoCell(ident, generation, *map(float, values), genome=genome, activity=activity)
+        cell = ProtoCell(
+            ident,
+            generation,
+            *map(float, values),
+            genome=genome,
+            activity=activity,
+            neural_genome=neural_genome,
+            founder_profile=founder_profile,
+        )
         if activity.death and cell.is_alive:
             raise SaveFormatError("Living cell has a death record")
         # Pre-phenotype v2 founders used fixed reserves for every genome.

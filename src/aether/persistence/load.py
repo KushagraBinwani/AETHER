@@ -40,11 +40,11 @@ def _read_manifest(archive: ZipFile) -> dict:
                               parse_constant=_invalid_constant)
     if not isinstance(metadata, dict) or type(metadata.get("format_version")) is not int:
         raise SaveFormatError("Missing or invalid snapshot format version")
-    if metadata["format_version"] not in (1, 2, VERSION):
+    if metadata["format_version"] not in (1, 2, 3, VERSION):
         raise SaveFormatError(f"Unsupported snapshot format version {metadata['format_version']}")
     keys = {"format_version", "configuration", "world_fingerprint", "clock", "population", "generators"}
     types = LEGACY_TYPES
-    if metadata["format_version"] == VERSION:
+    if metadata["format_version"] >= 3:
         keys.update(("attached", "biological_hours"))
         types = ARRAY_TYPES
     expected = {MANIFEST, *(f"{name}.npy" for name in types)}
@@ -93,7 +93,7 @@ def load_simulation(path: str | Path) -> SimulationSnapshot:
             world = generate_world(config)
             if metadata["world_fingerprint"] != world_fingerprint(world):
                 raise SaveFormatError("Snapshot terrain or environment differs from the regenerated world")
-            legacy = metadata["format_version"] < VERSION
+            legacy = metadata["format_version"] < 3
             types = LEGACY_TYPES if legacy else ARRAY_TYPES
             shapes = array_shapes(world)
             arrays = {name: _read_array(archive, name, shapes[name], dtype) for name, dtype in types.items()}
